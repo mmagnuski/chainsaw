@@ -206,6 +206,8 @@ def set_up_response_box(match="Cedrus RB-", error=True, xid_devices=None,
 
 
 def reformat_keys(keys, timeStamped):
+    if keys is None:
+        return []
     if timeStamped:
         if len(keys) > 0:
             keys = [(key.name, key.rt) for key in keys]
@@ -229,6 +231,8 @@ def waitKeys(device, keyList=None, timeStamped=False):
     elif isinstance(device, Keyboard):
         keys = device.waitKeys(keyList=keyList, waitRelease=False)
         keys = reformat_keys(keys, timeStamped=timeStamped)
+    elif isinstance(device, CedrusResponseBox):
+        keys = reformat_keys(device.waitKeys(keyList=keyList), timeStamped)
     else: # assumes Cedrus response box
         if isinstance(device, CedrusResponseBox):
             device = device.device
@@ -246,7 +250,7 @@ def waitKeys(device, keyList=None, timeStamped=False):
             return (key, rt)
         else:
             return key
-    if len(keys) > 0 and isinstance(keys, (list, tuple)):
+    if isinstance(keys, (list, tuple)) and len(keys) > 0:
         keys = keys[0]
     return keys
 
@@ -266,6 +270,9 @@ def getKeys(device, keyList=None, timeStamped=False, only_first=True):
     elif isinstance(device, Keyboard):
         keys = device.getKeys(keyList=keyList, waitRelease=False)
         keys = reformat_keys(keys, timeStamped=timeStamped)
+
+    elif isinstance(device, CedrusResponseBox):
+        keys = reformat_keys(device.getKeys(keyList=keyList), timeStamped)
 
     else:
         if isinstance(device, CedrusResponseBox):
@@ -510,18 +517,34 @@ class CedrusResponseBox(object):
     def __init__(self, device):
         self.device = device
         self.pressed = device.held_keys if isinstance(device, RecoverableCedrusPad) else {}
+        self._pending = []
 
     def getKeys(self, keyList=None, waitRelease=False, clear=True):
         if waitRelease:
             raise NotImplementedError('waitRelease=True is not yet supported')
         return get_responses(self, keyList=keyList, clear=clear)
 
-    def waitKeys():
-        pass
+    def waitKeys(self, maxWait=float('inf'), keyList=None, waitRelease=False,
+                 clear=True):
+        if waitRelease:
+            raise NotImplementedError('waitRelease=True is not yet supported')
+        if clear:
+            self.clear()
+        timer = core.Clock()
+        while timer.getTime() < maxWait:
+            keys = self.getKeys(keyList=keyList, clear=clear)
+            if keys:
+                return keys
+            core.wait(0.001)
+        return None
 
     def clear(self):
         clear_buffer(device=self.device)
         self.pressed.clear()
+        self._pending.clear()
+
+    def clearEvents(self, eventType=None):
+        self.clear()
 
 
 # FIX: make two lists for pressed - in general and pressed_now
@@ -529,64 +552,24 @@ def get_responses(rbox, keyList=None, clear=True):
 
     device = rbox.device
     device.poll_for_response()
-    keys = list()
+    while device.response_queue:
+        response = device.get_next_response()
+        name, rt = response['key'], response['time'] / 1000
+        if response['pressed']:
+            key = KeyPress(name, tDown=rt)
+            key.name, key.rt, key.duration = name, rt, None
+            rbox.pressed[name] = key
+            rbox._pending.append(key)
+        elif name in rbox.pressed:
+            key = rbox.pressed.pop(name)
+            key.duration = rt - key.rt
+        device.poll_for_response()
 
-    if len(device.response_queue) > 0:
-        clear_idx = list()
-        pressed_now = dict()
-
-        # iterate through responses
-        for idx, response in enumerate(device.response_queue):
-            if keyList is None or response['key'] in keyList:
-                name, rt = response['key'], response['time'] / 1000
-
-                if clear:
-                    clear_idx.append(idx)
-
-                if response['pressed']:
-                    pressed_now[name] = len(keys)
-
-                    # compose key
-                    key = KeyPress(name, tDown=rt)
-                    key.name = name
-                    key.rt = rt
-                    key.duration = None
-
-                    if name not in rbox.pressed:
-                        rbox.pressed[name] = key
-
-                    keys.append(key)
-                else:
-                    # button was released
-                    # if there is no matching onset we ignore the key
-                    if name in rbox.pressed:
-                        key = rbox.pressed.pop(name)
-                        key.duration = response['time'] / 1000 - key.rt
-
-                        if name in pressed_now:
-                            use_idx = pressed_now.pop(name)
-
-                            # CHECK
-                            # maybe not necessary due to in-place operations
-                            keys[use_idx] = key
-                        else:
-                            keys.append(key)
-
-                    elif not clear:
-                        # CHECK
-                        # this is not clear (nomen omen)
-                        # why add to clear_idx if clear is False?
-                        #
-                        # it just seems that if a key was released, but the
-                        # press occured in earlier get_responses call, then
-                        # it should always be cleared
-                        clear_idx.append(idx)
-
-        if len(clear_idx) > 0:
-            # we move from the end of the response queue to the beginning,
-            # removing indices that were marked in clear_idx
-            for idx in clear_idx[::-1]:
-                device.response_queue.pop(idx)
+    keys = [key for key in rbox._pending
+            if keyList is None or key.name in keyList]
+    if clear:
+        rbox._pending = [key for key in rbox._pending
+                         if keyList is not None and key.name not in keyList]
     return keys
 
 
