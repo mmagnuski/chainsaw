@@ -426,7 +426,7 @@ def clear_buffer(device=None):
     if device is None:
         event.getKeys()
     elif isinstance(device, Keyboard):
-        device.getKeys()
+        device.clearEvents()
     elif isinstance(device, CedrusResponseBox):
         device.clear()  # only once?
     else:
