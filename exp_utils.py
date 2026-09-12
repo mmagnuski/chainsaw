@@ -284,9 +284,12 @@ class Experiment(object):
         # add quit button to responses
         if self.quitopt['enable']:
             quit_key = self.quitopt['button']
-            self.resp_keys.append(quit_key)
-            self.resp_names.append('quit')
+            if quit_key not in self.resp_keys:
+                self.resp_keys.append(quit_key)
+                self.resp_names.append('quit')
             self.resp_mapping[quit_key] = 'quit'
+            # Resolve the default at setup time, outside the response path.
+            self.triggers.setdefault(quit_key, 0)
 
         self.resp_inv_mapping = {name: key
                                  for key, name in self.resp_mapping.items()}

@@ -293,17 +293,19 @@ def getKeys(device, keyList=None, timeStamped=False, only_first=True):
 def check_quit(exp, key=None):
     '''Check if quit key has been pressed.'''
     if exp.quitopt['enable']:
+        def names(value):
+            if value is None:
+                return []
+            if isinstance(value, tuple):
+                return names(value[0]) if value else []
+            if isinstance(value, list):
+                return [name for item in value for name in names(item)]
+            return [getattr(value, 'name', value)]
+
+        pressed = names(key)
         if key is None or exp.response_device is not None:
-            # quit button never enabled on response pad - to avoid errors
-            key = event.getKeys(keyList=[exp.quitopt['button']])
-        if key is None or len(key) == 0:
-            return
-        if isinstance(key[0], tuple):
-            key = [k[0] for k in key]
-        if isinstance(key, tuple):
-            this_key, _ = key
-            key = [this_key]
-        if exp.quitopt['button'] in key or 'quit' in key:
+            pressed.extend(names(event.getKeys(keyList=[exp.quitopt['button']])))
+        if exp.quitopt['button'] in pressed or 'quit' in pressed:
             core.quit()
 
 
@@ -328,6 +330,11 @@ def handle_responses(exp, correct_resp=None, key=None, rt=None, row=None,
 
     This function uses ``.current_idx`` attribute of the Experiment to locate
     the ``.beh`` dataframe row to which responses should be saved.
+
+    The response trigger is sent before quit checks or behavioral processing.
+    A captured quit key sends its configured trigger (default 0) and exits;
+    otherwise, separate keyboard quit requests are polled after recording the
+    response. Reaction times are the timestamps captured when reading the key.
 
     Parameters
     ----------
@@ -361,10 +368,20 @@ def handle_responses(exp, correct_resp=None, key=None, rt=None, row=None,
         key, rt = waitKeys(exp.response_device, keyList=exp.resp_keys,
                            timeStamped=exp.clock)
 
-    no_response = key is None and np.isnan(rt)
-    if send_trigger and not no_response:
-        exp.send_trigger(exp, exp.triggers[key])
-    exp.check_quit(key=key)
+    # Keep hardware output first: no quit polling or dataframe access here.
+    if send_trigger and key is not None:
+        trigger = exp.triggers.get(key)
+        if trigger is not None:
+            exp.send_trigger(exp, trigger)
+
+    # A captured quit is not a trial answer and need not have a correct_resp.
+    # This check is after the trigger and does not poll for normal responses.
+    if exp.quitopt['enable'] and key == exp.quitopt['button']:
+        exp.check_quit(key=key)
+
+    no_response = key is None
+    if no_response and rt is None:
+        rt = np.nan
 
     if no_response:
         response, ifcorrect = None, False
@@ -384,6 +401,7 @@ def handle_responses(exp, correct_resp=None, key=None, rt=None, row=None,
     exp.beh.loc[row, prefix + 'resp'] = response
     exp.beh.loc[row, prefix + 'ifcorrect'] = ifcorrect
     exp.beh.loc[row, prefix + 'RT'] = rt
+    exp.check_quit(key=key)
     return key, ifcorrect, rt
 
 
