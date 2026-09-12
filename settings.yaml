@@ -5,6 +5,8 @@ times:
 
 # keys for yes/no (mapping is randomized)
 resp_keys: [f, j]
+resp_keys_box: [0, 1]
+resp_names: ['yes', 'no']
 
 # fixation cross or circle, units are in degrees
 fixation:
@@ -19,7 +21,10 @@ quit:
 
 # port and triggers
 send_triggers: False
-port_adress: x0H43
+trigger_device: lpt
+port_address: '0x0378'
 triggers:
    fix: 11
    digit: 10
+   'yes': 21
+   'no': 22
