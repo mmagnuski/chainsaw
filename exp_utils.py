@@ -205,7 +205,16 @@ class Experiment(object):
             confirm the screen refresh rate.
         '''
         # set window, hide mouse
+        new_window = self.window is not window
         self.window = window
+        def update_window(stim):
+            if isinstance(stim, (list, tuple)):
+                for item in stim:
+                    update_window(item)
+            elif hasattr(stim, 'win'):
+                stim.win = window
+        for stim in getattr(self, 'stim', {}).values():
+            update_window(stim)
         if window.mouseVisible:
             window.mouseVisible = False
 
@@ -218,22 +227,23 @@ class Experiment(object):
         window.flip()
 
         # check screen refresh rate
-        if self.frame_time is None:
-            if frame_time is None:
-                frame_time = get_frame_time(window)
-                print(f'Measured frame time is: {frame_time:0.3f}')
+        try:
+            if self.frame_time is None or frame_time is not None or new_window:
+                if frame_time is None:
+                    frame_time = get_frame_time(window)
+                    print(f'Measured frame time is: {frame_time:0.3f}')
+                if not np.isfinite(frame_time) or frame_time <= 0:
+                    raise ValueError('frame_time must be finite and positive.')
 
-            # update stimuli times
-            if translate_times is None:
-                translate_times = ['times']
-
-            for field in translate_times:
-                tms = seconds_to_frames(self.settings[field], frame_time)
-                setattr(self, field, tms)
-            self.frame_time = frame_time
-
-        # turn off autodraw
-        wait_text.autoDraw = False
+                # Convert from the original seconds, including on replacement.
+                if translate_times is None:
+                    translate_times = ['times'] if 'times' in self.settings else []
+                for field in translate_times:
+                    tms = seconds_to_frames(self.settings[field], frame_time)
+                    setattr(self, field, tms)
+                self.frame_time = frame_time
+        finally:
+            wait_text.autoDraw = False
 
         if request_screen_refresh_rate:
             # check if screen refresh rate is acceptable
