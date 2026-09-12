@@ -18,6 +18,48 @@ from .io_utils import (check_quit, set_trigger, set_up_triggers,
 from .response_box import ResponseBoxDisconnected
 
 
+def resolve_stimuli(elements, stimulus_lookup):
+    """Resolve stimulus names and objects into a flat list for drawing.
+
+    Parameters
+    ----------
+    elements : list or tuple
+        Flat collection accepted by :meth:`Experiment.show_element`. Each item
+        must be either a stimulus object or a string key in ``stimulus_lookup``.
+        An empty string is omitted, allowing a timed blank presentation.
+    stimulus_lookup : mapping
+        Mapping from stimulus names to stimulus objects. A named entry may hold
+        a flat list or tuple of objects, as used for a fixation cross composed
+        of two shapes.
+
+    Returns
+    -------
+    list
+        Flat list of stimulus objects to draw on every presentation frame.
+
+    Raises
+    ------
+    KeyError
+        If a nonempty stimulus name is absent from ``stimulus_lookup``.
+    TypeError
+        If ``elements`` directly contains a nested list or tuple. Lists stored
+        under a stimulus name are supported, but are not resolved recursively.
+    """
+    resolved = []
+    for item in elements:
+        if isinstance(item, (list, tuple)):
+            raise TypeError('Nested stimulus lists are not supported.')
+        if isinstance(item, str):
+            if item == '':
+                continue
+            item = stimulus_lookup[item]
+            if isinstance(item, (list, tuple)):
+                resolved.extend(item)
+                continue
+        resolved.append(item)
+    return resolved
+
+
 class Experiment(object):
     def __init__(self, base_dir, settings=None, xid_devices=None,
                  set_triggers=True):
@@ -613,8 +655,9 @@ class Experiment(object):
         ----------
         elem : str | list of str | psychopy object | list of psychopy objects
             Elements to simultaneously present. If the element is a string or
-            list of strings than the strings are interpreted as referring to
-            ``Experiment.stim`` dictionary.
+            list of strings, the strings refer to the ``Experiment.stim``
+            dictionary. Nested input lists are not supported. A named entry may
+            contain a flat list of objects, as used for fixation crosses.
         time : int | np.inf | None
             Number of frames to show the stimuli for. If np.inf then the time
             is indefinite - until subject response (only when `await_response`
@@ -632,12 +675,9 @@ class Experiment(object):
         trigger_off_time : int | None
             Time in frames after which the trigger will be turned off.
         '''
-        needs_drawing = True
-        is_list = isinstance(elem, list)
-        if not is_list and elem not in self.stim:
-            needs_drawing = False
-        if not is_list:
+        if not isinstance(elem, (list, tuple)):
             elem = [elem]
+        stimuli = resolve_stimuli(elem, self.stim)
 
         # prepare clock reset (psychopy or Cedrus response box)
         if isinstance(reset_clock, bool):
@@ -687,12 +727,8 @@ class Experiment(object):
                     set_trigger(self, 0)
 
             # draw elements and flip the window
-            if needs_drawing:
-                for el in elem:
-                    if isinstance(el, str):
-                        self.stim[el].draw()
-                    else:
-                        el.draw()
+            for stimulus in stimuli:
+                stimulus.draw()
             self.window.flip()
 
             if frame_idx == 0:
