@@ -677,6 +677,16 @@ class Experiment(object):
         '''
         if not isinstance(elem, (list, tuple)):
             elem = [elem]
+        n_frames = self.get_time(elem[0]) if time is None else time
+        if (np.isnan(n_frames) or n_frames < 0
+                or (np.isfinite(n_frames) and n_frames != int(n_frames))):
+            raise ValueError('Presentation time must be a nonnegative frame count or infinity.')
+        if n_frames == np.inf and not await_response:
+            raise RuntimeError('If `time` is indefinite (`np.inf`) then '
+                               '`await_response` should be True.')
+        if n_frames == 0:
+            return (None, np.nan) if await_response else None
+
         stimuli = resolve_stimuli(elem, self.stim)
 
         # prepare clock reset (psychopy or Cedrus response box)
@@ -699,15 +709,7 @@ class Experiment(object):
             clock_to_reset = None if clock == False else clock
             set_trigger(self, trigger, clock=clock_to_reset)
 
-        n_frames = time
-        if time is None:
-            n_frames = self.get_time(elem[0])
-
-        if n_frames == np.inf and not await_response:
-            raise RuntimeError('If `time` is indefinite (`np.inf`) then '
-                               '`await_response` should be True.')
-
-        if trigger_off_time is not None and trigger_off_time >= time:
+        if trigger_off_time is not None and trigger_off_time >= n_frames:
             # CONSIDER - show warning, error?
             # trigger_off_time = min(time - )
             trigger_off_time = None
@@ -863,16 +865,28 @@ def get_frame_time(win, frames=25):
 
 
 def seconds_to_frames(time_in_seconds, frame_time):
+    """Convert durations to frames, warning and using one if rounding gives zero."""
     assert isinstance(time_in_seconds, dict)
     time_in_frames = dict()
-    to_frames = lambda x: int(round(x / frame_time))
+    def to_frames(value, key):
+        value = float(value)
+        if np.isnan(value) or value < 0:
+            raise ValueError('Durations must be nonnegative.')
+        n_frames = int(round(value / frame_time))
+        if n_frames == 0:
+            warnings.warn(
+                f'Duration {key!r} ({value:g} seconds) rounds to 0 frames '
+                f'at frame_time={frame_time:g} seconds; using 1 frame instead.',
+                UserWarning, stacklevel=3)
+            n_frames = 1
+        return n_frames
     for key, val in time_in_seconds.items():
         if isinstance(val, str) and val == 'inf':
             time_in_frames[key] = np.inf
         elif isinstance(val, list):
-            time_in_frames[key] = list(map(to_frames, val))
+            time_in_frames[key] = [to_frames(value, key) for value in val]
         else:
-            time_in_frames[key] = to_frames(val)
+            time_in_frames[key] = to_frames(val, key)
     return time_in_frames
 
 
