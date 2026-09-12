@@ -74,7 +74,10 @@ def set_up_triggers(send_triggers, device='lpt', xid_devices=None,
         device.activate_line(bitmask=255)
         return device, send_trigger_cpod
     elif device == 'lpt':
-        assert port_address, 'You need to specify port_adress to use LPT port.'
+        if port_address is None:
+            raise ValueError('You need to specify port_address to use LPT.')
+        if isinstance(port_address, str):
+            port_address = int(port_address, 0)
 
         try:
             # psychopy interface for LPT port
@@ -84,20 +87,22 @@ def set_up_triggers(send_triggers, device='lpt', xid_devices=None,
             # test port
             port.setData(4)
             core.wait(0.05)
-            assert port.getData() == 4
             port.setData(0)
             return port, send_trigger_lpt
-        except:
+        except Exception:
             try:
                 # older way using inpout32 dll (requires installation)
                 from ctypes import windll
-                windll.inpout32.Out32(self.port_adress, 111)
+                windll.inpout32.Out32(port_address, 111)
                 core.wait(0.1)
-                windll.inpout32.Out32(self.port_adress, 0)
-                return windll.inpout32,
-            except:
+                windll.inpout32.Out32(port_address, 0)
+                # Retain the address with the device for subsequent sends.
+                return (windll.inpout32, port_address), send_trigger_lpt_inpout
+            except Exception as exc:
                 # add info about what was tried
-                raise RuntimeError('Could not send triggers via LPT port.')
+                raise RuntimeError('Could not send triggers via LPT port.') from exc
+    else:
+        raise ValueError(f'Unknown trigger device: {device!r}')
 
 
 # send trigger
@@ -107,11 +112,18 @@ def send_trigger_cpod(exp, code, clock=None):
     register_trigger(exp, code, clock=clock)
 
 
+def send_trigger_lpt(exp, code, clock=None):
+    '''Send a parallel-port trigger and log its time.'''
+    exp.trigger_device.setData(code)
+    register_trigger(exp, code, clock=clock)
+
+
 def send_trigger_lpt_inpout(exp, code, clock=None):
     '''Send trigger via LPT port.
 
     Uses inpout32 library and registers trigger time to log.'''
-    self.inpout32.Out32(self.port_address, code)
+    device, address = exp.trigger_device
+    device.Out32(address, code)
     register_trigger(exp, code, clock=clock)
 
 

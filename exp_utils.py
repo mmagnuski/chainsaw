@@ -294,14 +294,17 @@ class Experiment(object):
     def set_triggers(self):
         # set up trigger log and trigger device
         device = (self.settings['trigger_device']
-                  if 'trigger_device' in self.settings else None)
+                  if 'trigger_device' in self.settings else 'lpt')
         pulse_duration = (self.settings['trigger_pulse_duration']
                           if 'trigger_pulse_duration' in self.settings
                           else None)
-        self.trigger_log = {'time': list(), 'trigger': list(), 'trial': list()}
+        if not hasattr(self, 'trigger_log'):
+            self.trigger_log = {'time': list(), 'trigger': list(), 'trial': list()}
+        port_address = self.settings.get('port_address',
+                                         self.settings.get('port_adress'))
         self.trigger_device, self.send_trigger = set_up_triggers(
             self.send_triggers, device=device, xid_devices=self.devices,
-            pulse_duration=pulse_duration)
+            port_address=port_address, pulse_duration=pulse_duration)
 
     # DISPLAY
     # -------
