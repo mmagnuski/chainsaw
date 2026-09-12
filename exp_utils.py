@@ -1,5 +1,8 @@
-import os, yaml, random
+import os
+import random
+import warnings
 import os.path as op
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -7,10 +10,10 @@ import pandas as pd
 from psychopy import visual, event, core, gui
 
 # experiment-specific libraries:
-from .instructions import Instructions
+from .io_utils import read_settings as load_settings
 from .io_utils import (check_quit, set_trigger, set_up_triggers,
                        set_up_response_box, save_beh_data, save_trigger_log,
-                       waitKeys, wait_on_screen, getKeys, CedrusResponseBox,
+                       wait_on_screen, getKeys, CedrusResponseBox,
                        get_device_clock, DEFAULT_CPOD_PULSE_MS)
 from .response_box import ResponseBoxDisconnected
 
@@ -829,11 +832,7 @@ def seconds_to_frames(time_in_seconds, frame_time):
 
 
 def read_settings(exp, config_file):
-    with open(config_file, 'r') as f:
-        try:
-            exp.settings = yaml.load(f)
-        except TypeError:
-            exp.settings = yaml.safe_load(f)
+    exp.settings = load_settings(config_file)
 
     exp.send_triggers = exp.settings['send_triggers']
     exp.triggers = exp.settings['triggers'].copy()

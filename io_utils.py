@@ -425,8 +425,8 @@ def read_settings(config):
     from types import ModuleType, FunctionType
     if isinstance(config, (str, Path)):
         # yaml file
-        with open(config, 'r') as f:
-            settings = yaml.load(f)
+        with open(config, 'r', encoding='utf-8') as f:
+            settings = yaml.safe_load(f)
     elif isinstance(config, ModuleType):
         # python module
         settings = dict()
