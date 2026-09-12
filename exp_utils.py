@@ -770,7 +770,10 @@ class Experiment(object):
                 for idx, fld in enumerate(exp_fields, start=idx + 1):
                     self.settings[fld] = myDlg.data[idx]
             self.subject = subject
+            previous_send_triggers = self.send_triggers
             self.send_triggers = self.settings['send_triggers']
+            if self.send_triggers != previous_send_triggers:
+                self.set_triggers()
         else:
             core.quit()
 
