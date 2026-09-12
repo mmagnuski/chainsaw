@@ -474,20 +474,33 @@ class Experiment(object):
             self.tri_col = tri_col[0]
 
         # check where to start and where to stop
+        def trial_position(identifier):
+            positions = np.flatnonzero(self.trials[self.tri_col] == identifier)
+            if len(positions) != 1:
+                raise ValueError(f'Trial identifier {identifier!r} must match exactly one row.')
+            return int(positions[0])
+
+        if not self.trials.index.is_unique:
+            raise ValueError('Trial dataframe index must be unique.')
         if start_from is None:
             start_trial_idx = self.current_idx + 1
         else:
-            tri_nums = self.trials[self.tri_col].values
-            start_trial_idx = np.where(tri_nums == start_from)[0][0]
+            start_trial_idx = trial_position(start_from)
 
+        stop_before_idx = len(self.trials)
         if stop_after is not None:
-            tri_nums = self.trials[self.tri_col].values
-            stop_before_idx = np.where(tri_nums == stop_after)[0][0] + 1
+            stop_before_idx = trial_position(stop_after) + 1
+            if stop_before_idx <= start_trial_idx:
+                raise ValueError('stop_after precedes the first trial to present.')
+        if start_trial_idx >= stop_before_idx:
+            return
 
         # show consecutive trials
         t_idx = start_trial_idx
         continue_showing = True
-        while continue_showing:
+        while continue_showing and t_idx < stop_before_idx:
+            previous = (self.current_idx, self.current_trial,
+                        getattr(self, 'current_loc', None))
             self.current_idx = t_idx
             self.current_loc = self.trials.index[t_idx]
             self.current_trial = self.trials.iloc[t_idx, :][self.tri_col]
@@ -495,6 +508,7 @@ class Experiment(object):
             # get data from staircase
             if_continue = handle_staircase(self, staircase, staircase_param)
             if not if_continue:
+                self.current_idx, self.current_trial, self.current_loc = previous
                 break
 
             # present trial
@@ -559,7 +573,7 @@ class Experiment(object):
                     corr=disp_corr, show_break=show_break, **break_args)
 
             t_idx += 1
-            if t_idx == stop_before_idx:
+            if t_idx >= stop_before_idx:
                 continue_showing = False
 
     def show_trial(self, trial, feedback=False):
