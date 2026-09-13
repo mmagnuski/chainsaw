@@ -372,7 +372,8 @@ class Experiment(object):
                         staircase_param=None, staircase_full_row=False,
                         staircase_ignore_na=False, break_args=dict(),
                         post_tri_fun=None, break_every=None,
-                        break_after_error=False, **args):
+                        break_after_error=False,
+                        correctness_column='ifcorrect', **args):
         """Present all trials in the experiment.
 
         Requires the experiment to have:
@@ -389,7 +390,7 @@ class Experiment(object):
         If ``stop_at_corr`` is used then there are additional requirements:
         * the experiment object needs to have a ``.beh`` attribute with
           a dataframe of behavioral responses.
-        * that dataframe needs to have a ``trial``
+        * ``.show_trial()`` must populate the selected correctness column.
 
         Parameters
         ----------
@@ -446,12 +447,22 @@ class Experiment(object):
             How many trials should pass before the break screen is shown.
         break_after_error : bool
             If ``True``, show break after every error.
+        correctness_column : str
+            Name of the behavioral-data column containing response correctness.
+            Defaults to ``'ifcorrect'``. For prefixed responses, pass the full
+            column name explicitly, for example ``'choice_ifcorrect'``.
         """
         # TODO: perform error checks at the beginning
         if staircase is not None and staircase_param is None:
             raise ValueError('If you pass a staircase object to '
                              '`run_all_trials`, you have to also define '
                              'the `staircase_param` argument.')
+
+        uses_correctness = (stop_at_corr is not None or break_after_error
+                            or (staircase is not None
+                                and not staircase_full_row))
+        if uses_correctness and not isinstance(correctness_column, str):
+            raise TypeError('correctness_column must be a string.')
 
         # set up variables for correctness checks
         disp_corr = None
@@ -523,13 +534,12 @@ class Experiment(object):
             else:
                 elapsed_trials += 1
 
-            if interrupted_pad is None and (stop_at_corr is not None
-                                           or break_after_error or staircase is not None):
-                ifcorr_col = 'ifcorrect'
-                if ifcorr_col not in self.beh.columns:
-                    ifcorr_col = [col for col in self.beh.columns
-                                  if 'ifcorrect' in col][0]
-                ifcorr = int(self.beh.loc[self.current_loc, ifcorr_col])
+            needs_current_correctness = (
+                break_after_error
+                or (staircase is not None and not staircase_full_row))
+            if interrupted_pad is None and needs_current_correctness:
+                value = self.beh.loc[self.current_loc, correctness_column]
+                ifcorr = int(value)
                 if break_after_error:
                     show_break = ifcorr == 0
 
@@ -558,7 +568,8 @@ class Experiment(object):
             # calculate correctness if needed
             if stop_at_corr is not None and interrupted_pad is None:
                 n_above, disp_corr = _check_correctness(
-                    self, n_above, stop_at_corr)
+                    self, n_above, stop_at_corr, start_trial_idx,
+                    correctness_column)
                 if n_above >= n_consecutive and elapsed_trials >= min_trials:
                     break
 
@@ -860,14 +871,12 @@ def _check_break(exp, trials_without_break, break_every=None, show_break=False,
     return trials_without_break
 
 
-# TODO: allow for a start trial;
-# TODO: allow for a different correctness attribute than ``.ifcorrect``?
-def _check_correctness(exp, n_above, stop_at_corr):
-    qry = '{} <= {}'.format(exp.tri_col, exp.current_trial)
-    rows = exp.beh.query(qry)
+def _check_correctness(exp, n_above, stop_at_corr, start_idx,
+                       correctness_column):
+    rows = exp.beh.iloc[start_idx:exp.current_idx + 1]
     if 'device_interrupted' in rows:
         rows = rows.loc[~rows.device_interrupted]
-    corr = rows.ifcorrect
+    corr = rows[correctness_column]
     n_resp, n_corr = corr.shape[0], (corr == True).sum()
     disp_corr = (n_resp, n_corr)
 
