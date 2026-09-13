@@ -1,4 +1,5 @@
-import types
+from pathlib import Path
+import re
 from psychopy import visual
 from .io_utils import wait_on_screen
 
@@ -34,7 +35,7 @@ class Instructions:
         self.response_device = response_device
 
         default_navig = {'left': 'prev', 'right': 'next', 'space': 'next'}
-        self.navigation = default_navig if navigation is None else navigation
+        self.navigation = dict(default_navig if navigation is None else navigation)
         self.has_finish_key = finish_key is not None
         if self.has_finish_key:
             self.navigation[finish_key] = 'finish'
@@ -42,7 +43,7 @@ class Instructions:
         # get instructions from file:
         if isinstance(pages, list):
             self.file_type = 'images'
-        elif isinstance(pages, str) and pages.endswith('.txt'):
+        elif isinstance(pages, (str, Path)) and str(pages).lower().endswith('.txt'):
             self.file_type = 'text'
             self.substitute = substitute_text
             if self.substitute is None:
@@ -51,11 +52,14 @@ class Instructions:
                 for key, val in self.navigation.items():
                     if val in operations and val not in self.substitute:
                         self.substitute[val] = key
+        else:
+            raise ValueError('pages must be a text-file path or a list of images/callables.')
 
         self.files = pages
         self.pages = []
 
     def generate(self, **args):
+        self.pages = []
         if self.file_type == 'images':
             generate_images(self, **args)
         elif self.file_type == 'text':
@@ -72,6 +76,8 @@ class Instructions:
             start = self.nextpage
         if not isinstance(stop, int):
             stop = len(self.pages)
+        if not 0 <= start <= stop <= len(self.pages):
+            raise ValueError('Expected 0 <= start <= stop <= number of pages.')
 
         # show pages:
         self.nextpage = start
@@ -90,7 +96,7 @@ class Instructions:
             page_num = self.nextpage
 
         img = self.pages[page_num]
-        if not isinstance(img, types.FunctionType):
+        if not callable(img):
             # select keys
             allow_keys = list()
             for key, move in self.navigation.items():
@@ -114,23 +120,38 @@ class Instructions:
 def read_txt_instructions(file, substitute):
 
     # read file contents
-    with open(file) as f:
+    with open(file, encoding='utf-8') as f:
         lines = f.readlines()
 
     # parse the data into pages
-    instr_idx = -1
-    instructions = list()
+    instructions = []
+    current = None
+    marker = re.compile(r'\[page[^\]]*\]')
 
-    for line in lines:
-        if line.startswith('[page'):
-            instr_idx += 1
-            instructions.append('')
+    for line_number, line in enumerate(lines, start=1):
+        stripped = line.strip()
+        if stripped.startswith('[page'):
+            if marker.fullmatch(stripped) is None:
+                raise ValueError(
+                    f'Malformed page marker on line {line_number}: {stripped!r}')
+            if current is not None:
+                instructions.append(''.join(current))
+            current = []
+        elif current is None:
+            if stripped:
+                raise ValueError(
+                    f'Instruction text appears before the first page marker '
+                    f'on line {line_number}.')
         else:
-            instructions[instr_idx] += line
+            current.append(line)
+
+    if current is None:
+        raise ValueError('Instruction text file contains no page markers.')
+    instructions.append(''.join(current))
 
     for idx, instr in enumerate(instructions):
         if '{' in instr and '}' in instr:
-            instructions[idx] = instr.format(**substitute)
+            instructions[idx] = instr.format(**(substitute or {}))
 
     return instructions
 
@@ -151,7 +172,7 @@ def generate_images(instr, **args):
     args['interpolate'] = args.get('interpolate', True)
 
     for imfl in instr.files:
-        if not isinstance(imfl, types.FunctionType):
+        if not callable(imfl):
             instr.pages.append(
                 visual.ImageStim(instr.window, image=imfl, **args))
         else:
