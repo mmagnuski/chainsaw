@@ -714,7 +714,8 @@ class Experiment(object):
         '''
         if not isinstance(elem, (list, tuple)):
             elem = [elem]
-        n_frames = self.get_time(elem[0]) if time is None else time
+        first = elem[0] if elem else ''
+        n_frames = self.get_time(first) if time is None else time
         if (np.isnan(n_frames) or n_frames < 0
                 or (np.isfinite(n_frames) and n_frames != int(n_frames))):
             raise ValueError('Presentation time must be a nonnegative frame count or infinity.')
@@ -738,12 +739,12 @@ class Experiment(object):
         # set trigger
         trigger_is_false = (isinstance(trigger, bool) and not trigger)
         trigger_none_or_in_settings = (
-            trigger is not None or elem[0] in self.triggers)
+            trigger is not None or (isinstance(first, str) and first in self.triggers))
         send_this_trigger = (trigger_none_or_in_settings
                              and not trigger_is_false)
         if send_this_trigger:
-            trigger = trigger if trigger is not None else elem[0]
-            clock_to_reset = None if clock == False else clock
+            trigger = trigger if trigger is not None else first
+            clock_to_reset = None if clock is False else clock
             set_trigger(self, trigger, clock=clock_to_reset)
 
         if trigger_off_time is not None and trigger_off_time >= n_frames:
