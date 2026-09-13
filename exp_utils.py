@@ -800,21 +800,24 @@ class Experiment(object):
         rand_val = np.random.randint(1000)
         subj_initial = f'test_{rand_val:03d}'
 
-        subj_fields = ['id']
-        exp_fields = list()
+        subject = {}
+        fields = []
         myDlg = gui.Dlg(title="Subject Info", size=window_size)
+
+        def add_field(name, destination, label=None, **kwargs):
+            myDlg.addField(name if label is None else label, **kwargs)
+            fields.append((destination, name))
+
         myDlg.addText('Participant information')
-        myDlg.addField('ID:', initial=subj_initial)
+        add_field('id', subject, label='ID', initial=subj_initial)
 
         if age:
-            subj_fields.append('age')
-            myDlg.addField('age:')
+            add_field('age', subject)
 
         if gender:
             choices = (['female', 'male'] if isinstance(gender, bool)
                        else gender)
-            subj_fields.append('gender')
-            myDlg.addField('gender:', choices=choices)
+            add_field('gender', subject, choices=choices)
 
         if additional is None:
             additional = {'skip training': False,
@@ -822,32 +825,22 @@ class Experiment(object):
         elif isinstance(additional, bool) and not additional:
             additional = {'send_triggers': self.send_triggers}
         else:
-            additional.update({'send_triggers': self.send_triggers})
+            additional = {**additional, 'send_triggers': self.send_triggers}
 
         if additional:
             myDlg.addText('Experiment setup')
             for fld, init in additional.items():
-                exp_fields.append(fld)
                 if isinstance(init, list):
-                    myDlg.addField(fld, choices=init)
+                    add_field(fld, self.settings, choices=init)
                 else:
-                    myDlg.addField(fld, initial=init)
+                    add_field(fld, self.settings, initial=init)
 
         myDlg.show()  # show dialog and wait for OK or Cancel
 
-        subject = dict()
         if myDlg.OK:  # Ok was pressed
-            if isinstance(myDlg.data, dict):
-                subject['id'] = myDlg.data['ID:']
-                for fld in subj_fields[1:]:
-                    subject[fld] = myDlg.data[fld]
-                for fld in exp_fields:
-                    self.settings[fld] = myDlg.data[fld]
-            else:
-                for idx, fld in enumerate(subj_fields):
-                    subject[fld] = myDlg.data[idx]
-                for idx, fld in enumerate(exp_fields, start=idx + 1):
-                    self.settings[fld] = myDlg.data[idx]
+            # Both older lists and newer PsychoPy IndexDicts support indexing.
+            for idx, (destination, name) in enumerate(fields):
+                destination[name] = myDlg.data[idx]
             self.subject = subject
             previous_send_triggers = self.send_triggers
             self.send_triggers = self.settings['send_triggers']
