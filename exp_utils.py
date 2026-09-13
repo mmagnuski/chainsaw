@@ -647,10 +647,9 @@ class Experiment(object):
                 # TODO: make text positioning smarter?
                 # TODO: if multiple text strings, put them one below the other
                 y_pos = -2.5 if img is not None else 0
-                text = visual.TextStim(
-                    self.window, text=text, pos=(0, y_pos), color=(-1, -1, -1),
-                    **text_params)
-                text.wrapWidth = 30
+                params = dict(pos=(0, y_pos), color=(-1, -1, -1), wrapWidth=30)
+                params.update(text_params)
+                text = visual.TextStim(self.window, text=text, **params)
                 stimuli.append(text)
             elif isinstance(text, visual.TextStim):
                 stimuli.append(text)
