@@ -77,6 +77,7 @@ class Experiment(object):
         self.last_log_save = 0
         self.current_idx = -1
         self.current_trial = 0
+        self._completed_trial_indices = []
 
         self.base_dir = base_dir
         self.data_dir = base_dir / 'data'
@@ -127,6 +128,7 @@ class Experiment(object):
         self.current_idx = -1
         self.current_trial = 0
         # self.current_loc?
+        self._completed_trial_indices = []
         self.beh = self.trials.copy()
         if getattr(self, 'settings', {}).get('recover_response_box'):
             # CSV rows are appended individually, including when trial one fails.
@@ -533,6 +535,7 @@ class Experiment(object):
                 show_break = False
             else:
                 elapsed_trials += 1
+            self._completed_trial_indices.append(t_idx)
 
             needs_current_correctness = (
                 break_after_error

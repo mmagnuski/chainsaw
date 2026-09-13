@@ -492,21 +492,30 @@ def save_trigger_log(exp, postfix=''):
     '''Write trigger log to a .csv file.
 
     Triggers are saved to default data directory (``exp.data_dir``).'''
-    from_idx = exp.last_log_save
-    columns = ['time', 'trial', 'trigger']
-    part_save = {key: exp.trigger_log[key][from_idx:] for key in columns}
-    df = pd.DataFrame(part_save, columns=columns)
     fname = exp.data_dir / (exp.subject['id'] + postfix + '_trig.log')
-    df.to_csv(fname, index=False, mode='a', header=from_idx == 0)
+    columns = ['time', 'trial', 'trigger']
+    part_save = {key: exp.trigger_log[key][exp.last_log_save:] for key in columns}
+    df = pd.DataFrame(part_save, columns=columns)
+    if df.empty:
+        return
+    _append_csv(df, fname, index=False)
     exp.last_log_save = len(exp.trigger_log[columns[0]])
 
 
 def save_beh_data(exp, postfix=''):
     '''Save current behavioral data to .csv file in data directory.'''
     fname = exp.data_dir / (exp.subject['id'] + postfix + '.csv')
-    save_beh = exp.beh.iloc[exp.last_beh_save:exp.current_idx + 1, :]
-    save_beh.to_csv(fname, mode='a', header=exp.current_idx == 0)
-    exp.last_beh_save = exp.current_idx + 1
+    completed = exp._completed_trial_indices
+    save_beh = exp.beh.iloc[completed[exp.last_beh_save:], :]
+    if save_beh.empty:
+        return
+    _append_csv(save_beh, fname, index=True)
+    exp.last_beh_save = len(completed)
+
+
+def _append_csv(df, fname, index):
+    needs_header = not fname.exists() or fname.stat().st_size == 0
+    df.to_csv(fname, index=index, mode='a', header=needs_header)
 
 
 # TODOs:
