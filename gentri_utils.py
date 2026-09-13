@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+from numbers import Integral
 
 
 def repeat_dataframe(df, n_reps):
@@ -173,7 +174,7 @@ def balance_image_position(pos_per_img, max_n=1000):
 
 def generate_orientations(num, min_ori_diff=15, ignore_cardinal=False,
                           full_circle=True, to_radians=False):
-    '''Generate a sequence of random orientations .
+    '''Generate a sequence of random orientations.
 
     Allows to set minimum orientation difference or ignore angles close to
     cardinal directions (which are easier for human participants).
@@ -184,13 +185,16 @@ def generate_orientations(num, min_ori_diff=15, ignore_cardinal=False,
         Number of orientations.
     min_ori_diff : int
         Minimal orientation difference.
-    ignore_cardinal : bool
-        Whether to ignore orientations -/+ 5 degrees from cardinal
-        orientations.
+    ignore_cardinal : bool | int
+        Cardinal-orientation exclusion width. If ``True``, orientations
+        within 5 degrees (inclusive) of a cardinal orientation are excluded;
+        if ``False``, they are not excluded. An integer specifies a custom
+        exclusion width in degrees.
     full_circle : bool
-        If ``False`` generate orientations between 0 and 179 (half-circle).
+        If ``True``, generate orientations from -180 to 179 degrees. If
+        ``False``, generate orientations from -90 to 89 degrees.
     to_radians : bool
-        If ``True`` - return orientations in radians, not angular degrees.
+        If ``True``, return orientations in radians instead of degrees.
 
     Returns
     -------
@@ -200,25 +204,21 @@ def generate_orientations(num, min_ori_diff=15, ignore_cardinal=False,
         Whether it was possible to generate all orientations while fulfilling
         the minimum orientation difference constraint.
     '''
-    if isinstance(ignore_cardinal, bool):
+    if isinstance(ignore_cardinal, (bool, np.bool_)):
         ignore_cardinal = 5 if ignore_cardinal else 0
+    elif not isinstance(ignore_cardinal, Integral):
+        raise TypeError('ignore_cardinal must be a boolean or integer.')
+    elif ignore_cardinal < 0:
+        raise ValueError('ignore_cardinal must be nonnegative.')
 
     oris = list()
-    max_orientation = 360 if full_circle else 180
-    if full_circle:
-        ori_use = np.ones(360, dtype='bool')
-        ori_val = np.arange(360) - 180
-    else:
-        ori_use = np.ones(180, dtype='bool')
-        ori_val = np.arange(180) - 90
+    orientation_period = 360 if full_circle else 180
+    ori_val = np.arange(orientation_period) - orientation_period // 2
+    ori_use = np.ones(orientation_period, dtype=bool)
 
     if ignore_cardinal > 0:
-        ori_use[:ignore_cardinal] = False
-
-        angles = [90] if not full_circle else [90, 180, 270]
-        for angle in angles:
-            ori_use[angle - ignore_cardinal:angle + ignore_cardinal + 1] = False
-        ori_use[-ignore_cardinal:] = False
+        distance_to_cardinal = np.abs((ori_val + 45) % 90 - 45)
+        ori_use &= distance_to_cardinal > ignore_cardinal
 
     # first one anyway
     while (len(oris) < num):
@@ -231,13 +231,13 @@ def generate_orientations(num, min_ori_diff=15, ignore_cardinal=False,
         oris.append(chosen_ori)
 
         # remove orientations surrounding the chosen one
-        good_distance = np.abs(ori_val - chosen_ori) > min_ori_diff
-        good_distance_inv = (np.abs(ori_val - full_circle - chosen_ori)
-                             > min_ori_diff)
-        ori_use = ori_use & good_distance & good_distance_inv
+        distance = np.abs(ori_val - chosen_ori)
+        distance = np.minimum(distance, orientation_period - distance)
+        ori_use &= (distance >= min_ori_diff) & (distance > 0)
 
     if_success = len(oris) == num
-    return np.array(oris), if_success
+    oris = np.array(oris)
+    return (np.deg2rad(oris) if to_radians else oris), if_success
 
 
 def rotate_stim_index(trials, stim_columns):
