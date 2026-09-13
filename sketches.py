@@ -1,3 +1,5 @@
+"""Historical, non-executable design notes.
+
 # managing responses:
 
 		resp = self.wait_and_ask(probe, wait_time=wait_time,
@@ -66,3 +68,4 @@
 	# 		'feedback_circle_radius'], color=feedback_colors[0,:])
 	# 	self.stim['feedback_incorrect'] = fix(self.window, height=self.\
 	# 		settings['feedback_circle_radius'], color=feedback_colors[1,:])
+"""
