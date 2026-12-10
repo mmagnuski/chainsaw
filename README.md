@@ -18,3 +18,17 @@ Some of the things that `chainsaw` helps with:
 
 The two core elements of experiment built with `chainsaw` are the experiment object (subclassed from `chainsaw.exp_utils.Experiment`) and the `settings.yaml` file.  
 🚧 more description and examples will arrive later 🚧
+
+## Archive the images used in a session
+
+Pass the stimulus paths in image-ID order. Relative paths start at the experiment directory. The session folder uses the original filenames, so choose distinct filenames for different images.
+
+```python
+from chainsaw.session_files import archive_session_images
+
+stamp, session_dir, filenames = archive_session_images(
+    exp.base_dir, exp.subject['id'], ['pictures/face.png', 'pictures/house.png'])
+first_image = session_dir / filenames[0]
+```
+
+Load the stimuli from `session_dir` and use `stamp` in the session's data filenames. Each `img-previous/<participant>_<stamp>/` contains the images and an `images.csv` mapping image IDs to filenames and SHA-256 checksums. Copy that folder on its own to export the session images. When the drive supports hard links, identical files share storage with `img-previous/_objects/`. Other drives use ordinary copies. Edit the source images when preparing new stimuli.

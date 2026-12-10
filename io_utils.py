@@ -8,6 +8,10 @@ import pandas as pd
 from psychopy import visual, core, event
 from psychopy.clock import Clock
 from psychopy.hardware.keyboard import KeyPress
+from .response_box import RecoverableCedrusPad, ResponseBoxDisconnected
+
+
+DEFAULT_CPOD_PULSE_MS = 30
 
 
 # TODO - clean up and test LPT device mode
@@ -65,7 +69,7 @@ def set_up_triggers(send_triggers, device='lpt', xid_devices=None,
         device = xid_devices[cpod_idx]
 
         # we set pulse duration to be 30 ms by default
-        pulse_duration = 30 if pulse_duration is None else pulse_duration
+        pulse_duration = DEFAULT_CPOD_PULSE_MS if pulse_duration is None else pulse_duration
         device.set_pulse_duration(pulse_duration)
         device.activate_line(bitmask=255)
         return device, send_trigger_cpod
@@ -142,7 +146,8 @@ def set_trigger(exp, event, clock=None):
 
 # responses
 # ---------
-def set_up_response_box(match="Cedrus RB-", error=True, xid_devices=None):
+def set_up_response_box(match="Cedrus RB-", error=True, xid_devices=None,
+                        recovery_settings=None):
     '''Set up Cedrus response box.'''
     try:
         import pyxid2
@@ -151,21 +156,27 @@ def set_up_response_box(match="Cedrus RB-", error=True, xid_devices=None):
 
     # szukamy c-pod'a w liście urządzeń xid
     if xid_devices is None:
+        xid_devices = []
         for n in range(15):
             try:
                 xid_devices = pyxid2.get_xid_devices()
-                buttonBox = xid_devices[0]
-                break
+                if xid_devices:
+                    break
             except Exception:
-                core.wait(0.15)
+                pass
+            core.wait(0.15)
 
     has_cedrus_response_box = [match in str(dev) for dev in xid_devices]
     if any(has_cedrus_response_box):
         device_idx = has_cedrus_response_box.index(True)
         response_box = xid_devices[device_idx]
         assert response_box.is_response_device()
-        response_box.reset_base_timer()
-        response_box.reset_rt_timer()
+        if recovery_settings is None:
+            response_box.reset_base_timer()
+            response_box.reset_rt_timer()
+        else:
+            response_box = RecoverableCedrusPad(response_box, recovery_settings)
+            response_box.initialize_timers()
         return response_box, xid_devices
     else:
         if error:
@@ -179,7 +190,7 @@ def set_up_response_box(match="Cedrus RB-", error=True, xid_devices=None):
                     msg += '\n* ' + str(dev)
                 raise RuntimeError(msg)
         else:
-            return None, None
+            return None, xid_devices or None
 
 
 def reformat_keys(keys, timeStamped):
@@ -364,6 +375,20 @@ def handle_responses(exp, correct_resp=None, key=None, rt=None, row=None,
     return key, ifcorrect, rt
 
 
+def wait_on_screen(window, device, stimuli, key_list=None, clear=False):
+    """Wait for navigation, redrawing this same page after pad recovery."""
+    while True:
+        for stimulus in stimuli:
+            stimulus.draw()
+        window.flip()
+        try:
+            if clear:
+                clear_buffer(device)
+            return waitKeys(device, keyList=key_list)
+        except ResponseBoxDisconnected as error:
+            error.pad.recover(window)
+
+
 def clear_buffer(device=None):
     '''Clear buffer of the keyboard or the Cedurs response box.'''
     from psychopy.hardware.keyboard import Keyboard
@@ -454,7 +479,7 @@ def save_beh_data(exp, postfix=''):
 class CedrusResponseBox(object):
     def __init__(self, device):
         self.device = device
-        self.pressed = dict()  # keys awaiting release action
+        self.pressed = device.held_keys if isinstance(device, RecoverableCedrusPad) else {}
 
     def getKeys(self, keyList=None, waitRelease=False, clear=True):
         if waitRelease:
@@ -466,7 +491,7 @@ class CedrusResponseBox(object):
 
     def clear(self):
         clear_buffer(device=self.device)
-        self.pressed = dict()
+        self.pressed.clear()
 
 
 # FIX: make two lists for pressed - in general and pressed_now
@@ -593,7 +618,4 @@ def forced_break(window, device, time_min=180, skip_key='x'):
 
     main_txt.setText('You can proceed now, if you are ready.\nPress any key to'
                      ' do so.')
-    main_txt.draw()
-    txt.draw()
-    window.flip()
-    waitKeys(device)
+    wait_on_screen(window, device, [main_txt, txt])

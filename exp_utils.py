@@ -10,7 +10,9 @@ from psychopy import visual, event, core, gui
 from .instructions import Instructions
 from .io_utils import (check_quit, set_trigger, set_up_triggers,
                        set_up_response_box, save_beh_data, save_trigger_log,
-                       waitKeys, getKeys, CedrusResponseBox, get_device_clock)
+                       waitKeys, wait_on_screen, getKeys, CedrusResponseBox,
+                       get_device_clock, DEFAULT_CPOD_PULSE_MS)
+from .response_box import ResponseBoxDisconnected
 
 
 class Experiment(object):
@@ -81,6 +83,14 @@ class Experiment(object):
         self.current_trial = 0
         # self.current_loc?
         self.beh = self.trials.copy()
+        if getattr(self, 'settings', {}).get('recover_response_box'):
+            # CSV rows are appended individually, including when trial one fails.
+            for name in ('time_start', 'key', 'resp', 'ifcorrect', 'RT', 'time_end'):
+                if name not in self.beh:
+                    dtype = object if name in ('key', 'resp', 'ifcorrect') else float
+                    self.beh[name] = pd.Series(index=self.beh.index, dtype=dtype)
+            self.beh['device_interrupted'] = False
+            self.beh['response_box_error'] = ''
         self.trigger_log = {'time': list(), 'trigger': list(), 'trial': list()}
 
     # TODO - if more than two times in list - draw one of the elements
@@ -232,8 +242,10 @@ class Experiment(object):
         field = 'use_response_device_objects'
         use_resp_objs = self.settings.get(field, False)
 
+        recovery = self.settings if self.settings.get('recover_response_box') else None
         self.response_device, self.devices = set_up_response_box(
-            xid_devices=xid_devices, error=error_no_respbox)
+            xid_devices=xid_devices, error=error_no_respbox,
+            recovery_settings=recovery)
 
         if self.response_device is None:
             # keyboard
@@ -426,11 +438,18 @@ class Experiment(object):
 
             # present trial
             trial_info = self.trials.loc[self.current_loc, :]
-            self.show_trial(trial_info, **args)
-            elapsed_trials += 1
+            interrupted_pad = None
+            try:
+                self.show_trial(trial_info, **args)
+            except ResponseBoxDisconnected as error:
+                interrupted_pad = error.pad
+                self._record_pad_interruption(error)
+                show_break = False
+            else:
+                elapsed_trials += 1
 
-            if (stop_at_corr is not None or break_after_error
-                or staircase is not None):
+            if interrupted_pad is None and (stop_at_corr is not None
+                                           or break_after_error or staircase is not None):
                 ifcorr_col = 'ifcorrect'
                 if ifcorr_col not in self.beh.columns:
                     ifcorr_col = [col for col in self.beh.columns
@@ -440,7 +459,7 @@ class Experiment(object):
                     show_break = ifcorr == 0
 
             # inform the staircase about the outcome
-            if staircase is not None:
+            if staircase is not None and interrupted_pad is None:
                 inform_staircase = True
                 if staircase_ignore_na:
                     rt = self.beh.loc[self.current_loc, 'RT']
@@ -456,11 +475,13 @@ class Experiment(object):
             save_trigger_log(self, postfix=subject_postfix)
 
             # post trial function
-            if post_tri_fun is not None:
+            if interrupted_pad is not None:
+                interrupted_pad.recover(self.window)
+            elif post_tri_fun is not None:
                 post_tri_fun(self)
 
             # calculate correctness if needed
-            if stop_at_corr is not None:
+            if stop_at_corr is not None and interrupted_pad is None:
                 n_above, disp_corr = _check_correctness(
                     self, n_above, stop_at_corr)
                 if n_above >= n_consecutive and elapsed_trials >= min_trials:
@@ -487,6 +508,21 @@ class Experiment(object):
         '''
         pass
 
+    def _record_pad_interruption(self, error):
+        row = self.current_loc
+        self.beh.loc[row, 'time_end'] = self.exp_clock.getTime()
+        self.beh.loc[row, 'device_interrupted'] = True
+        self.beh.loc[row, 'response_box_error'] = str(error)
+        self.beh.loc[row, ['key', 'resp', 'ifcorrect', 'RT']] = np.nan
+        if 'device_interrupted' in self.triggers:
+            # Leave a gap after a probe pulse that just started on this flip.
+            if self.send_triggers and self.settings.get('trigger_device') == 'cpod':
+                pulse_ms = self.settings.get('trigger_pulse_duration')
+                if pulse_ms is None:
+                    pulse_ms = DEFAULT_CPOD_PULSE_MS
+                core.wait((pulse_ms + 5) / 1000)
+            self.send_trigger(self, self.triggers['device_interrupted'])
+
     def present_break(self, img=None, text=None, corr=None, corr_pos=None,
                       text_params=dict()):
         '''Start a break that is controlled by the subject.
@@ -511,12 +547,9 @@ class Experiment(object):
             set_trigger(self, 'break')
 
         # show image
+        stimuli = []
         if img is not None:
-            if isinstance(img, list):
-                for im in img:
-                    im.draw()
-            else:
-                img.draw()
+            stimuli.extend(img if isinstance(img, list) else [img])
 
         # additional text
         texts = text if isinstance(text, list) else [text]
@@ -529,9 +562,9 @@ class Experiment(object):
                     self.window, text=text, pos=(0, y_pos), color=(-1, -1, -1),
                     **text_params)
                 text.wrapWidth = 30
-                text.draw()
+                stimuli.append(text)
             elif isinstance(text, visual.TextStim):
-                text.draw()
+                stimuli.append(text)
 
         if corr is not None:
             lang = 'pl'
@@ -551,10 +584,9 @@ class Experiment(object):
             text = visual.TextStim(self.window, text=text, pos=corr_pos,
                                    color=(-1, -1, -1))
             text.wrapWidth = 30
-            text.draw()
+            stimuli.append(text)
 
-        self.window.flip()
-        k = waitKeys(self.response_device)
+        k = wait_on_screen(self.window, self.response_device, stimuli)
         self.check_quit(key=k)
 
         if 'after_break' in self.times:
@@ -756,7 +788,10 @@ def _check_break(exp, trials_without_break, break_every=None, show_break=False,
 # TODO: allow for a different correctness attribute than ``.ifcorrect``?
 def _check_correctness(exp, n_above, stop_at_corr):
     qry = '{} <= {}'.format(exp.tri_col, exp.current_trial)
-    corr = exp.beh.query(qry).ifcorrect
+    rows = exp.beh.query(qry)
+    if 'device_interrupted' in rows:
+        rows = rows.loc[~rows.device_interrupted]
+    corr = rows.ifcorrect
     n_resp, n_corr = corr.shape[0], (corr == True).sum()
     disp_corr = (n_resp, n_corr)
 

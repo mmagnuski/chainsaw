@@ -1,6 +1,6 @@
 import types
 from psychopy import visual
-from .io_utils import waitKeys, clear_buffer
+from .io_utils import wait_on_screen
 
 
 class Instructions:
@@ -91,9 +91,6 @@ class Instructions:
 
         img = self.pages[page_num]
         if not isinstance(img, types.FunctionType):
-            img.draw()
-            self.window.flip()
-
             # select keys
             allow_keys = list()
             for key, move in self.navigation.items():
@@ -106,9 +103,8 @@ class Instructions:
                     allow_keys.append(key)
 
             # wait for response
-            clear_buffer(self.response_device)
-            k = waitKeys(self.response_device,
-                         keyList=allow_keys)
+            k = wait_on_screen(self.window, self.response_device, [img],
+                               key_list=allow_keys, clear=True)
             return self.navigation[k]
         else:
             img()
