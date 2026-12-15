@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chainsaw"
+version = "0.1.0"
+description = "Helpers for PsychoPy experiments"
+dependencies = ["numpy", "pandas", "psychopy", "PyYAML"]
+
+[project.optional-dependencies]
+cedrus = ["pyxid2", "ftd2xx"]
+
+[tool.setuptools]
+packages = ["chainsaw"]
+package-dir = { chainsaw = "." }
+
+[tool.setuptools.package-data]
+chainsaw = ["settings.yaml"]
