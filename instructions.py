@@ -1,13 +1,26 @@
-from pathlib import Path
 import re
+from pathlib import Path
+
 from psychopy import visual
-from .io_utils import wait_on_screen
+
+from .io_utils import wait_on_screen, waitKeys
+
+
+class InstructionPage:
+    """A page composed of one or more drawable PsychoPy stimuli."""
+
+    def __init__(self, *stimuli):
+        self.stimuli = stimuli
+
+    def draw(self):
+        for stimulus in self.stimuli:
+            stimulus.draw()
 
 
 class Instructions:
     def __init__(self, window, pages, response_device=None,
                  navigation=None, substitute_text=None,
-                 finish_key=None):
+                 finish_key=None, navigation_stimuli=None):
         '''Object that allows for sequential instructions presentation.
 
         Parameters
@@ -29,6 +42,10 @@ class Instructions:
             Used only when text instructions are used.
         finish_key : str | int | None
             A key that has to be pressed to finish instructions.
+        navigation_stimuli : dict | None
+            Optional mapping from navigation actions (``'prev'``, ``'next'``,
+            and ``'finish'``) to drawable PsychoPy stimuli. Available actions
+            are drawn on top of each non-callable page.
         '''
         self.window = window
         self.nextpage = 0
@@ -39,6 +56,8 @@ class Instructions:
         self.has_finish_key = finish_key is not None
         if self.has_finish_key:
             self.navigation[finish_key] = 'finish'
+        self.navigation_stimuli = (
+            dict() if navigation_stimuli is None else navigation_stimuli)
 
         # get instructions from file:
         if isinstance(pages, list):
@@ -95,25 +114,31 @@ class Instructions:
         if not isinstance(page_num, int):
             page_num = self.nextpage
 
-        img = self.pages[page_num]
-        if not callable(img):
-            # select keys
+        page = self.pages[page_num]
+        if hasattr(page, 'draw'):
             allow_keys = list()
             for key, move in self.navigation.items():
                 if move in ['next', 'finish']:
-                    if allow_finish and move == 'finish':
-                        allow_keys.append(key)
-                    elif not allow_finish and move == 'next':
+                    if ((allow_finish and move == 'finish')
+                            or (not allow_finish and move == 'next')):
                         allow_keys.append(key)
                 else:
                     allow_keys.append(key)
 
+            stimuli = [page]
+            allow_actions = dict.fromkeys(
+                self.navigation[key] for key in allow_keys)
+            for action in allow_actions:
+                stimulus = self.navigation_stimuli.get(action)
+                if stimulus is not None:
+                    stimuli.append(stimulus)
+
             # wait for response
-            k = wait_on_screen(self.window, self.response_device, [img],
-                               key_list=allow_keys, clear=True)
+            k = wait_on_screen(self.window, self.response_device, stimuli,
+                               key_list=allow_keys, clear=True, wait_keys=waitKeys)
             return self.navigation[k]
         else:
-            img()
+            page()
             return 'next'
 
 
@@ -172,8 +197,8 @@ def generate_images(instr, **args):
     args['interpolate'] = args.get('interpolate', True)
 
     for imfl in instr.files:
-        if not callable(imfl):
+        if callable(imfl) or hasattr(imfl, 'draw'):
+            instr.pages.append(imfl)
+        else:
             instr.pages.append(
                 visual.ImageStim(instr.window, image=imfl, **args))
-        else:
-            instr.pages.append(imfl)

@@ -20,11 +20,11 @@ def repeat_dataframe(df, n_reps):
         Repeated dataframe (copy of the original dataframe).
     '''
 
-    dfs = list()
-    for rep in range(n_reps):
-        dfs.append(df)
-    df_rep = pd.concat(dfs).reset_index(drop=True)
-    return df_rep
+    if not isinstance(n_reps, Integral) or n_reps < 0:
+        raise ValueError('n_reps must be a nonnegative integer.')
+    if n_reps == 0:
+        return df.iloc[:0].copy().reset_index(drop=True)
+    return pd.concat([df] * n_reps, ignore_index=True)
 
 
 def shuffle(vec, block_size=None):
@@ -50,6 +50,11 @@ def shuffle(vec, block_size=None):
     else:
         indices = np.arange(len(vec))
 
+    if block_size is not None and (not isinstance(block_size, Integral)
+                                   or block_size <= 0):
+        raise ValueError('block_size must be a positive integer.')
+    if len(indices) == 0:
+        return indices
     if block_size is None:
         block_size = len(indices)
 
@@ -85,8 +90,8 @@ def shuffle_dataframe(df, block_size=None):
     df : pandas DataFrame
         The shuffled dataframe.
     '''
-    ind = shuffle(df, block_size=block_size)
-    df = df.loc[ind, :].reset_index(drop=True)
+    ind = shuffle(np.arange(len(df)), block_size=block_size)
+    df = df.iloc[ind, :].reset_index(drop=True)
     return df
 
 
@@ -116,18 +121,21 @@ def balance_draw(shown, load=4, each_appears=None):
     '''
     n_images = len(shown)
     if each_appears is None:
+        if not isinstance(load, Integral) or load < 0:
+            raise ValueError('load must be a nonnegative integer.')
         each_appears = np.ones(load, dtype='int')
+    if len(each_appears) > n_images:
+        raise ValueError('Cannot draw more distinct images than are available.')
 
     selected_idx = list()
     used_img = np.zeros(n_images, dtype='bool')
 
     for add in each_appears:
         # select eligible indices
-        n_shown = np.asarray(shown.copy())
-        n_shown[used_img] = 10_000
-
-        min_shown = n_shown.min()
-        indices = np.where(n_shown == min_shown)[0]
+        n_shown = np.asarray(shown)
+        eligible = np.flatnonzero(~used_img)
+        min_shown = n_shown[eligible].min()
+        indices = eligible[n_shown[eligible] == min_shown]
         np.random.shuffle(indices)
         sel_idx = indices[0]
         shown[sel_idx] += add
@@ -154,17 +162,21 @@ def balance_image_position(pos_per_img, max_n=1000):
         to subsequent positions.
     '''
     n_img = len(pos_per_img)
+    if n_img == 0:
+        return []
     load = len(pos_per_img[0])
+    if load > n_img:
+        raise ValueError('Each position requires a distinct image.')
+    if any(len(row) != load for row in pos_per_img):
+        raise ValueError('All images must have the same number of positions.')
     pos_to_img = list()
 
     for pos_idx in range(load):
         # find images least shown on this position
-        img_n_shown = [pos_per_img[ix][pos_idx] for ix in range(n_img)]
-        for img_idx in pos_to_img:
-            img_n_shown[img_idx] = max_n
-
-        # pick least frequent image
-        img_idx = balance_draw(img_n_shown, load=1)[0]
+        eligible = [ix for ix in range(n_img) if ix not in pos_to_img]
+        img_n_shown = np.array([pos_per_img[ix][pos_idx] for ix in eligible])
+        candidates = np.flatnonzero(img_n_shown == img_n_shown.min())
+        img_idx = eligible[np.random.choice(candidates)]
 
         pos_per_img[img_idx][pos_idx] += 1
         pos_to_img.append(img_idx)
@@ -268,8 +280,12 @@ def rotate_stim_index(trials, stim_columns):
     '''
     import random
 
-    stim_indices = np.unique(trials.loc[:, stim_columns[0]])
+    values = trials.loc[:, stim_columns].to_numpy().ravel()
+    values = values[pd.notna(values)]
+    stim_indices = np.unique(values[values >= 0])
     n_img = len(stim_indices)
+    if n_img == 0:
+        return trials, 0
 
     # choose random shift
     shift = random.choice([ix for ix in range(n_img)])
@@ -277,23 +293,20 @@ def rotate_stim_index(trials, stim_columns):
         new_stim_indices = np.concatenate(
             [stim_indices[shift:], stim_indices[:shift]])
 
+        mapping = dict(zip(stim_indices, new_stim_indices))
         for col in stim_columns:
-            img_idx = trials.loc[:, col].values.astype('int')
-            msk = img_idx >= 0
-            img_idx = img_idx[msk]
-            # could also not assume [0, n_stim) range:
-            # img_idx = (img_idx[:, None] == stim_indices[None, :])
-            new_img_idx = new_stim_indices[img_idx]
-            trials.loc[msk, col] = new_img_idx
+            msk = trials[col].isin(stim_indices)
+            trials.loc[msk, col] = trials.loc[msk, col].map(mapping)
 
     return trials, shift
 
 
-# TODO add option to shift conditions within a different condition combination
 def rotate_conditions(trials, condition_column, within=None):
     '''Reorder trials in the dataframe so that conditions are rotated/shifted.
 
-    Condition order AACBC can be rotated to BBACA or CCBAB.
+    Condition order AACBCB can be rotated to BBACAC or CCBABA.
+    Because complete rows are moved, conditions must have equal counts in the
+    selected trials; otherwise a ValueError is raised before any change.
 
     Parameters
     ----------
@@ -310,8 +323,18 @@ def rotate_conditions(trials, condition_column, within=None):
         Dataframe with shifted conditions.
     '''
     import random
-    conditions = np.unique(trials.loc[:, condition_column])
+    selected = trials.reset_index(drop=True)
+    if within is not None:
+        selected = selected.query(within)
+    conditions = np.unique(selected.loc[:, condition_column].dropna())
     n_conditions = len(conditions)
+    if n_conditions == 0:
+        return trials.copy(), 0
+    indices = [selected.index[selected[condition_column] == condition]
+               for condition in conditions]
+    if len({len(index) for index in indices}) > 1:
+        raise ValueError('Rotating complete trial rows requires equal condition counts '
+                         'within the selected trials.')
     cond_indices = np.arange(n_conditions, dtype='int')
 
     shift = random.choice([ix for ix in range(n_conditions)])
@@ -324,17 +347,10 @@ def rotate_conditions(trials, condition_column, within=None):
         cond_indices_shifted = np.concatenate(
             [cond_indices[shift:], cond_indices[:shift]])
 
-        if isinstance(conditions[0], str):
-            indices = [trials.query(f'{condition_column} == "{cnd}"').index
-                       for cnd in conditions]
-        else:
-            indices = [trials.query(f'{condition_column} == {cnd}').index
-                       for cnd in conditions]
-
         new_trials = trials.copy()
         for orig_ix, new_ix in enumerate(cond_indices_shifted):
-            new_trials.loc[indices[new_ix],
-                        :] = trials.loc[indices[orig_ix], :].values
+            new_trials.iloc[indices[new_ix],
+                             :] = trials.iloc[indices[orig_ix], :].values
 
         # re-numerate trials
         new_trials = new_trials.reset_index(drop=True)

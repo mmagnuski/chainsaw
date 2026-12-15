@@ -1,12 +1,7 @@
 # -*- encoding: utf-8 -*-
-import os
-import types
-import random
-
+from pathlib import Path
 import numpy as np
-import pandas as pd
-
-from psychopy import visual, event, core, gui
+from .exp_utils import Experiment as _Experiment, get_frame_time, seconds_to_frames
 
 
 # Experiment properties:
@@ -36,43 +31,23 @@ from psychopy import visual, event, core, gui
 # but could be for example: ['triangle', 'square', 'circle']
 # there should be a method for that - so one could override
 
-class Experiment(object):
+class Experiment(_Experiment):
+    '''Compatibility entry point for the experiment implementation in exp_utils.'''
 
     def __init__(self, base_dir=None, frame_time=None):
 
-        # ADD auto set base_dir if None
-        self.base_dir = base_dir
-        self.data_dir = base_dir / 'data'
-
-        # if data dir does not exist -> create
-        if not self.data_dir.exists():
-            os.mkdir(self.data_dir)
-
-        # load settings
-        config_file = base_dir / 'settings.yaml'
-        read_settings(self, config_file)
-        self.set_resp()
-
-        self.clock = core.Clock()
-        self.exp_clock = core.Clock()
-        self.current_trial = 0
-
-        self.trigger_log = {'time': list(), 'trigger': list(), 'trial': list()}
-        self.trigger_device, self.send_trigger = set_up_triggers(
-            self.send_triggers)
+        super().__init__(Path.cwd() if base_dir is None else Path(base_dir))
+        self._initial_frame_time = frame_time
 
 
-    def set_window(self, window):
-        '''Change window for all stimuli and experiment object.'''
-        self.window = window
-
-        for stim in self.stim.values():
-            stim.win = window
+    def set_window(self, window, frame_time=None, **kwargs):
+        frame_time = self._initial_frame_time if frame_time is None else frame_time
+        return super().set_window(window, frame_time=frame_time, **kwargs)
 
     def save_data(self):
-        full_path = os.path.join('data', self.subject['id'])
-        self.df.to_csv(full_path + '.csv')
-        self.df.to_excel(full_path + '.xls')
+        '''Save the legacy df attribute (or beh) as CSV in the experiment directory.'''
+        data = self.df if hasattr(self, 'df') else self.beh
+        self.session_files.save_snapshot(data)
 
 
 
@@ -80,24 +55,8 @@ class Experiment(object):
 
 # time
 # ----
-def get_frame_time(win, frames=25):
-    frame_rate = win.getActualFrameRate(nIdentical = frames)
-    if frame_rate is None:
-        # try one more time
-        frame_rate = win.getActualFrameRate(nIdentical = frames)
-    return 1.0 / frame_rate
-
-
 def s2frames(time_in_seconds, frame_time):
-    assert isinstance(time_in_seconds, dict)
-    time_in_frames = dict()
-    toframes = lambda x: int(round(x / frame_time))
-    for k, v in time_in_seconds.items():
-        if isinstance(v, list):
-            time_in_frames[k] = map(toframes, v)
-        else:
-            time_in_frames[k] = toframes(v)
-    return time_in_frames
+    return seconds_to_frames(time_in_seconds, frame_time)
 
 
 # utils

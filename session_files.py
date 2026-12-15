@@ -1,4 +1,4 @@
-"""Portable, space-efficient image archives for experiment sessions."""
+"""Image archives and output files for experiment sessions."""
 
 import csv
 import hashlib
@@ -9,6 +9,7 @@ from datetime import datetime
 from glob import escape
 from itertools import count
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 
 def _archive_image(source, destination, pool):
@@ -106,3 +107,54 @@ def archive_session_images(base_dir, participant, image_paths):
         shutil.rmtree(session)
         raise
     return stamp, session, filenames
+
+
+class SessionFiles:
+    def __init__(self, data_dir, subject_id, *, excel=False):
+        self.directory = Path(data_dir).resolve()
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.subject_id = str(subject_id)
+        if Path(self.subject_id).name != self.subject_id:
+            raise ValueError("Subject ID must be a filename component")
+        stem = f"{self.subject_id}_{datetime.now():%Y%m%d_%H%M}"
+        self.excel = excel
+        for number in count(1):
+            self.stem = stem if number == 1 else f"{stem}_{number:02d}"
+            self._paths = {}
+            try:
+                self.path('.csv')
+                if excel:
+                    self.path('.xlsx')
+            except OSError as exc:
+                for path in self._paths.values():
+                    path.unlink()
+                if isinstance(exc, FileExistsError):
+                    continue
+                raise
+            break
+
+    def path(self, suffix):
+        """Reserve an output on first use and reuse it for later trial saves."""
+        if suffix not in self._paths:
+            filename = self.stem + suffix
+            if Path(filename).name != filename:
+                raise ValueError("Output suffix must be a filename component")
+            path = self.directory / filename
+            path.touch(exist_ok=False)
+            self._paths[suffix] = path
+        return self._paths[suffix]
+
+    def save_snapshot(self, data):
+        """Replace each output only after its new snapshot has been written."""
+        for suffix in (('.csv', '.xlsx') if self.excel else ('.csv',)):
+            path = self.path(suffix)
+            with NamedTemporaryFile(dir=self.directory, suffix=suffix, delete=False) as tmp:
+                temp_path = Path(tmp.name)
+            try:
+                if suffix == '.csv':
+                    data.to_csv(temp_path)
+                else:
+                    data.to_excel(temp_path)
+                temp_path.replace(path)
+            finally:
+                temp_path.unlink(missing_ok=True)

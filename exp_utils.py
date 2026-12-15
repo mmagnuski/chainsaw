@@ -1,3 +1,4 @@
+import inspect
 import os
 import random
 import warnings
@@ -10,11 +11,13 @@ import pandas as pd
 from psychopy import visual, event, core, gui
 
 # experiment-specific libraries:
+from .session_files import SessionFiles
 from .io_utils import read_settings as load_settings
 from .io_utils import (check_quit, set_trigger, set_up_triggers,
                        set_up_response_box, save_beh_data, save_trigger_log,
-                       wait_on_screen, getKeys, CedrusResponseBox,
+                       waitKeys, wait_on_screen, getKeys, CedrusResponseBox,
                        get_device_clock, DEFAULT_CPOD_PULSE_MS)
+from .io_utils import reset_clock as reset_response_clock
 from .response_box import ResponseBoxDisconnected
 
 
@@ -79,13 +82,15 @@ class Experiment(object):
         self.current_trial = 0
         self._completed_trial_indices = []
 
+        base_dir = Path(base_dir)
         self.base_dir = base_dir
+        self._session_files = None
         self.data_dir = base_dir / 'data'
 
         # TODO: move this to save time?
         # if data dir does not exist -> create
         if not self.data_dir.exists():
-            os.mkdir(self.data_dir)
+            self.data_dir.mkdir(parents=True, exist_ok=True)
 
         # TODO: maybe add support for img_dir, but it is not necessary now
         # self.image_dir = base_dir / 'img'
@@ -110,6 +115,15 @@ class Experiment(object):
         # ----------
         if set_triggers:
             self.set_triggers()
+
+    @property
+    def session_files(self):
+        subject_id = str(self.subject['id'])
+        session = self._session_files
+        if (session is None or session.subject_id != subject_id
+                or session.directory != Path(self.data_dir).resolve()):
+            self._session_files = SessionFiles(self.data_dir, subject_id)
+        return self._session_files
 
     def create_stimuli(self, window):
         '''Create stimuli used in the experiment. You need to override this
@@ -320,20 +334,24 @@ class Experiment(object):
 
         # pick key mappings depending on available device
         if self.response_device_type == 'keyboard':
-            self.resp_keys = self.settings['resp_keys']
+            self.resp_keys = list(self.settings['resp_keys'])
         else:
             # cedrus response box keys
-            self.resp_keys = self.settings['resp_keys_box']
+            self.resp_keys = list(self.settings['resp_keys_box'])
 
-        self.resp_names = self.settings['resp_names']
+        self.resp_names = list(self.settings['resp_names'])
+        if len(self.resp_keys) != len(self.resp_names):
+            raise ValueError('resp_keys and resp_names must have equal lengths.')
         self.resp_mapping = {key: name for name, key in
                              zip(self.resp_names, self.resp_keys)}
 
         # set triggers to keys, not descriptions:
-        for idx, key in enumerate(self.resp_keys):
-            descr = self.resp_names[idx]
-            trig = self.triggers.pop(descr)
-            self.triggers[key] = trig
+        original_triggers = self.settings['triggers']
+        self.triggers = {key: val for key, val in original_triggers.items()
+                         if key not in self.resp_names}
+        self.triggers.update({key: original_triggers[name]
+                              for key, name in self.resp_mapping.items()
+                              if name in original_triggers})
 
         # add quit button to responses
         if self.quitopt['enable']:
@@ -507,7 +525,6 @@ class Experiment(object):
                 raise ValueError('stop_after precedes the first trial to present.')
         if start_trial_idx >= stop_before_idx:
             return
-
         # show consecutive trials
         t_idx = start_trial_idx
         continue_showing = True
@@ -542,7 +559,7 @@ class Experiment(object):
                 or (staircase is not None and not staircase_full_row))
             if interrupted_pad is None and needs_current_correctness:
                 value = self.beh.loc[self.current_loc, correctness_column]
-                ifcorr = int(value)
+                ifcorr = 0 if pd.isna(value) else int(value)
                 if break_after_error:
                     show_break = ifcorr == 0
 
@@ -551,7 +568,7 @@ class Experiment(object):
                 inform_staircase = True
                 if staircase_ignore_na:
                     rt = self.beh.loc[self.current_loc, 'RT']
-                    if np.isnan(rt):
+                    if pd.isna(rt):
                         inform_staircase = False
                 if inform_staircase:
                     resp = (self.beh.loc[self.current_loc, :]
@@ -674,7 +691,7 @@ class Experiment(object):
             text.wrapWidth = 30
             stimuli.append(text)
 
-        k = wait_on_screen(self.window, self.response_device, stimuli)
+        k = wait_on_screen(self.window, self.response_device, stimuli, wait_keys=waitKeys)
         self.check_quit(key=k)
 
         if 'after_break' in self.times:
@@ -746,6 +763,8 @@ class Experiment(object):
             trigger = trigger if trigger is not None else first
             clock_to_reset = None if clock is False else clock
             set_trigger(self, trigger, clock=clock_to_reset)
+        elif clock is not False and clock is not None:
+            self.window.callOnFlip(reset_response_clock, clock)
 
         if trigger_off_time is not None and trigger_off_time >= n_frames:
             # CONSIDER - show warning, error?
@@ -842,6 +861,7 @@ class Experiment(object):
             for idx, (destination, name) in enumerate(fields):
                 destination[name] = myDlg.data[idx]
             self.subject = subject
+            self._session_files = SessionFiles(self.data_dir, subject['id'])
             previous_send_triggers = self.send_triggers
             self.send_triggers = self.settings['send_triggers']
             if self.send_triggers != previous_send_triggers:
@@ -880,28 +900,37 @@ def _check_correctness(exp, n_above, stop_at_corr, start_idx,
     correctness = n_corr / n_resp
     n_above = n_above + 1 if correctness >= stop_at_corr else 0
     return n_above, disp_corr
-
-
 # time
 # ----
 def get_frame_time(win, frames=25):
+    # ``set_window`` already displays its localized "Please wait" text.
     args = dict(nIdentical=frames, nMaxFrames=frames * 10)
-    frame_rate = win.getActualFrameRate(**args)
+    # Newer PsychoPy versions display an additional frame-rate message. Hide
+    # it when supported, while retaining compatibility with older signatures.
+    method = win.getActualFrameRate
+    if 'infoMsg' in inspect.signature(method).parameters:
+        args['infoMsg'] = ''
+    frame_rate = method(**args)
     if frame_rate is None:
         # try one more time
-        frame_rate = win.getActualFrameRate(**args)
+        frame_rate = method(**args)
+    if frame_rate is None or not np.isfinite(frame_rate) or frame_rate <= 0:
+        raise RuntimeError('Could not measure a stable screen refresh rate; '
+                           'supply frame_time explicitly or check the display.')
     return 1.0 / frame_rate
 
 
 def seconds_to_frames(time_in_seconds, frame_time):
     """Convert durations to frames, warning and using one if rounding gives zero."""
     assert isinstance(time_in_seconds, dict)
+    if not np.isfinite(frame_time) or frame_time <= 0:
+        raise ValueError('frame_time must be finite and positive.')
     time_in_frames = dict()
     def to_frames(value, key):
         value = float(value)
         if np.isnan(value) or value < 0:
             raise ValueError('Durations must be nonnegative.')
-        n_frames = int(round(value / frame_time))
+        n_frames = np.inf if np.isinf(value) else int(round(value / frame_time))
         if n_frames == 0:
             warnings.warn(
                 f'Duration {key!r} ({value:g} seconds) rounds to 0 frames '

@@ -16,6 +16,12 @@ Some of the things that `chainsaw` helps with:
 * `CedrusResponseBox` object that mimics `psychopy.hardware.keyboard.Keyboard` and returns set of psychopy keys objects.
 * saving triggers to a `.log` file (helps testing triggers without LPT port, Cedrus C-POD or in general without the recording device)
 
+Chainsaw reserves a session basename such as `s01_20260501_1345` in the
+experiment's data directory. A second run with the same ID in that minute
+gets `_02`, then `_03`. Phase CSVs and trigger logs share the session basename.
+The base CSV is reserved even for experiments that write only phase files.
+After subject setup, `exp.session_files.stem` gives the basename.
+
 The two core elements of experiment built with `chainsaw` are the experiment object (subclassed from `chainsaw.exp_utils.Experiment`) and the `settings.yaml` file.  
 🚧 more description and examples will arrive later 🚧
 
@@ -32,3 +38,18 @@ first_image = session_dir / filenames[0]
 ```
 
 Load the stimuli from `session_dir` and use `stamp` in the session's data filenames. Each `img-previous/<participant>_<stamp>/` contains the images and an `images.csv` mapping image IDs to filenames and SHA-256 checksums. Copy that folder on its own to export the session images. When the drive supports hard links, identical files share storage with `img-previous/_objects/`. Other drives use ordinary copies. Edit the source images when preparing new stimuli.
+
+The [bug review](BUG_REVIEW.md) documents corrected failures and compatibility
+changes. Headless regression tests require NumPy, pandas, PyYAML, and pytest:
+
+```sh
+python -m pytest -q
+```
+
+The tests use simulated PsychoPy interfaces and require no display or response
+hardware. Verify actual refresh timing and trigger/response devices on the
+experiment computer before collecting data.
+
+The [exp_switchorder compatibility report](SWITCHORDER_COMPATIBILITY.md) covers
+the dependent experiment's training/main phases and the `~/envs/psychopy` pixi
+environment used to check them.

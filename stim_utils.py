@@ -44,6 +44,12 @@ def fix(window, height=0.3, width=0.1, shape='circle', color=(0.5, 0.5, 0.5),
 
 # put feedback colors outside, change feedback green?
 def feedback_circles(window, radius=1.5, units='deg'):
+    '''Create correct/incorrect feedback circles.
+
+    ``radius`` is a historical name: its value specifies the circle's diameter,
+    in ``units``. This convention is retained to preserve existing experiments'
+    stimulus sizes. For example, ``radius=0.2`` creates a circle of radius 0.1.
+    '''
     feedback_colors = (np.array([[0, 147, 68], [190, 30, 45]],
             dtype='float') / 255 - 0.5) * 2
     args = dict(height=radius, units=units)

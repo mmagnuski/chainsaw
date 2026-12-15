@@ -27,6 +27,7 @@ class RecoverableCedrusPad:
         self.device = device
         self.settings = settings
         self.held_keys = {}  # shared with the optional CedrusResponseBox interface
+        self.pending_keys = []
         self._driver_error = DeviceError
         self._pending_reset_error = None
         self._serial = device.con.ftd2xx_con.serial
@@ -140,6 +141,7 @@ class RecoverableCedrusPad:
                     connection.flush()
                     self.device.clear_response_queue()
                     self.held_keys.clear()
+                    self.pending_keys.clear()
                     self._pending_reset_error = None
                     ready = True
                     return

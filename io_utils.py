@@ -154,6 +154,8 @@ def set_trigger(exp, event, clock=None):
     elif event in exp.triggers:
         trig = exp.triggers[event]
         exp.window.callOnFlip(exp.send_trigger, exp, trig, clock=clock)
+    else:
+        raise KeyError(f'Unknown trigger: {event!r}')
 
 
 # responses
@@ -161,22 +163,29 @@ def set_trigger(exp, event, clock=None):
 def set_up_response_box(match="Cedrus RB-", error=True, xid_devices=None,
                         recovery_settings=None):
     '''Set up Cedrus response box.'''
-    try:
-        import pyxid2
-    except:
-        return None, None
-
-    # szukamy c-pod'a w liście urządzeń xid
     if xid_devices is None:
-        xid_devices = []
+        try:
+            import pyxid2
+        except (ImportError, OSError) as exc:
+            if error:
+                raise RuntimeError('Cedrus support requires pyxid2 and its FTDI driver.') from exc
+            return None, None
+
+        discovery_error = None
         for n in range(15):
             try:
                 xid_devices = pyxid2.get_xid_devices()
                 if xid_devices:
                     break
-            except Exception:
-                pass
+            except Exception as exc:
+                discovery_error = exc
             core.wait(0.15)
+        if xid_devices is None:
+            if error:
+                raise RuntimeError('Could not discover Cedrus devices.') from discovery_error
+            return None, None
+        if not xid_devices and not error:
+            return None, None
 
     has_cedrus_response_box = [match in str(dev) for dev in xid_devices]
     if any(has_cedrus_response_box):
@@ -202,19 +211,28 @@ def set_up_response_box(match="Cedrus RB-", error=True, xid_devices=None,
                     msg += '\n* ' + str(dev)
                 raise RuntimeError(msg)
         else:
-            return None, xid_devices or None
+            return None, xid_devices
 
 
-def reformat_keys(keys, timeStamped):
+def reformat_keys(keys, timeStamped, clock=None):
     if keys is None:
         return []
     if timeStamped:
         if len(keys) > 0:
-            keys = [(key.name, key.rt) for key in keys]
+            offset = 0
+            if hasattr(timeStamped, 'getLastResetTime') and clock is not None:
+                offset = clock.getLastResetTime() - timeStamped.getLastResetTime()
+            keys = [(key.name, key.rt + offset) for key in keys]
     else:
         if len(keys) > 0:
             keys = [key.name for key in keys]
     return keys
+
+
+def _uses_event_keyboard_backend(device):
+    """Return whether a PsychoPy Keyboard uses the legacy event backend."""
+    get_backend = getattr(device, 'getBackend', None)
+    return callable(get_backend) and get_backend() == 'event'
 
 
 # TODO: remove the inner Cedrus loop and use the Cedrus object .waitKeys
@@ -229,8 +247,15 @@ def waitKeys(device, keyList=None, timeStamped=False):
     if device is None:
         keys = event.waitKeys(keyList=keyList, timeStamped=timeStamped)
     elif isinstance(device, Keyboard):
-        keys = device.waitKeys(keyList=keyList, waitRelease=False)
-        keys = reformat_keys(keys, timeStamped=timeStamped)
+        if _uses_event_keyboard_backend(device):
+            # PsychoPy 2026.2 passes a timestamped ``[name, time]`` pair to
+            # KeyPress as its name in this backend. Key-list filtering then
+            # rejects every response. Use the underlying event API directly.
+            keys = event.waitKeys(keyList=keyList, timeStamped=timeStamped)
+        else:
+            keys = device.waitKeys(keyList=keyList, waitRelease=False)
+            keys = reformat_keys(
+                keys, timeStamped=timeStamped, clock=device.clock)
     elif isinstance(device, CedrusResponseBox):
         keys = reformat_keys(device.waitKeys(keyList=keyList), timeStamped)
     else: # assumes Cedrus response box
@@ -268,8 +293,12 @@ def getKeys(device, keyList=None, timeStamped=False, only_first=True):
         # assume default psychopy keyboard
         keys = event.getKeys(keyList=keyList, timeStamped=timeStamped)
     elif isinstance(device, Keyboard):
-        keys = device.getKeys(keyList=keyList, waitRelease=False)
-        keys = reformat_keys(keys, timeStamped=timeStamped)
+        if _uses_event_keyboard_backend(device):
+            keys = event.getKeys(keyList=keyList, timeStamped=timeStamped)
+        else:
+            keys = device.getKeys(keyList=keyList, waitRelease=False)
+            keys = reformat_keys(
+                keys, timeStamped=timeStamped, clock=device.clock)
 
     elif isinstance(device, CedrusResponseBox):
         keys = reformat_keys(device.getKeys(keyList=keyList), timeStamped)
@@ -373,7 +402,7 @@ def handle_responses(exp, correct_resp=None, key=None, rt=None, row=None,
     '''
     if key is None and rt is None:
         key, rt = waitKeys(exp.response_device, keyList=exp.resp_keys,
-                           timeStamped=exp.clock)
+                           timeStamped=get_device_clock(exp))
 
     # Keep hardware output first: no quit polling or dataframe access here.
     if send_trigger and key is not None:
@@ -412,8 +441,10 @@ def handle_responses(exp, correct_resp=None, key=None, rt=None, row=None,
     return key, ifcorrect, rt
 
 
-def wait_on_screen(window, device, stimuli, key_list=None, clear=False):
+def wait_on_screen(window, device, stimuli, key_list=None, clear=False, wait_keys=None):
     """Wait for navigation, redrawing this same page after pad recovery."""
+    if wait_keys is None:
+        wait_keys = waitKeys
     while True:
         for stimulus in stimuli:
             stimulus.draw()
@@ -421,7 +452,7 @@ def wait_on_screen(window, device, stimuli, key_list=None, clear=False):
         try:
             if clear:
                 clear_buffer(device)
-            return waitKeys(device, keyList=key_list)
+            return wait_keys(device, keyList=key_list)
         except ResponseBoxDisconnected as error:
             error.pad.recover(window)
 
@@ -492,23 +523,23 @@ def save_trigger_log(exp, postfix=''):
     '''Write trigger log to a .csv file.
 
     Triggers are saved to default data directory (``exp.data_dir``).'''
-    fname = exp.data_dir / (exp.subject['id'] + postfix + '_trig.log')
     columns = ['time', 'trial', 'trigger']
     part_save = {key: exp.trigger_log[key][exp.last_log_save:] for key in columns}
     df = pd.DataFrame(part_save, columns=columns)
     if df.empty:
         return
+    fname = exp.session_files.path(postfix + '_trig.log')
     _append_csv(df, fname, index=False)
     exp.last_log_save = len(exp.trigger_log[columns[0]])
 
 
 def save_beh_data(exp, postfix=''):
     '''Save current behavioral data to .csv file in data directory.'''
-    fname = exp.data_dir / (exp.subject['id'] + postfix + '.csv')
     completed = exp._completed_trial_indices
     save_beh = exp.beh.iloc[completed[exp.last_beh_save:], :]
     if save_beh.empty:
         return
+    fname = exp.session_files.path(postfix + '.csv')
     _append_csv(save_beh, fname, index=True)
     exp.last_beh_save = len(completed)
 
@@ -525,8 +556,12 @@ def _append_csv(df, fname, index):
 class CedrusResponseBox(object):
     def __init__(self, device):
         self.device = device
-        self.pressed = device.held_keys if isinstance(device, RecoverableCedrusPad) else {}
-        self._pending = []
+        if isinstance(device, RecoverableCedrusPad):
+            self.pressed = device.held_keys
+            self._pending = device.pending_keys
+        else:
+            self.pressed = {}
+            self._pending = []
 
     def getKeys(self, keyList=None, waitRelease=False, clear=True):
         if waitRelease:
@@ -577,8 +612,8 @@ def get_responses(rbox, keyList=None, clear=True):
     keys = [key for key in rbox._pending
             if keyList is None or key.name in keyList]
     if clear:
-        rbox._pending = [key for key in rbox._pending
-                         if keyList is not None and key.name not in keyList]
+        rbox._pending[:] = [key for key in rbox._pending
+                            if keyList is not None and key.name not in keyList]
     return keys
 
 
