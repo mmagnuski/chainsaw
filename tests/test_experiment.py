@@ -86,39 +86,35 @@ def test_trigger_and_reset_share_first_flip(exp, devices):
 
 
 def test_trigger_timestamp_on_flip_and_write_at_trial_end(exp, devices):
-    with exp.log_triggers('_main') as postfix:
-        path = exp.data_dir / f'{exp.session_files.stem}_main_trig.log'
-        io.set_trigger(exp, 150)
-        assert not exp.trigger_log['trigger']
-        exp.window.flip()
-        sent_at = exp.exp_clock.getTime()
-        assert exp.trigger_log['time'] == [sent_at]
-        devices.Clock.now += 3
-        trials(exp, [1])
-
-        def show_trial(row):
-            io.register_trigger(exp, 240)
-            assert not path.exists()
-
-        exp.show_trial = show_trial
-        exp.show_all_trials(subject_postfix=postfix)
-        saved = pd.read_csv(path)
-        assert saved.trigger.tolist() == [150, 240]
-        assert saved.time.iloc[0] == pytest.approx(sent_at)
-        io.register_trigger(exp, 153)
-        assert pd.read_csv(path).trigger.tolist() == [150, 240]
-    assert pd.read_csv(path).trigger.tolist() == [150, 240, 153]
-
-
-def test_quit_during_instructions_saves_marker(exp):
-    with pytest.raises(SystemExit), exp.log_triggers('_main'):
-        io.register_trigger(exp, 150)
-        raise SystemExit
     path = exp.data_dir / f'{exp.session_files.stem}_main_trig.log'
-    with exp.log_triggers('_main'):
-        io.register_trigger(exp, 152)
-        assert pd.read_csv(path).trigger.tolist() == [150]
-    assert pd.read_csv(path).trigger.tolist() == [150, 152]
+    io.set_trigger(exp, 150)
+    assert not exp.trigger_log['trigger']
+    exp.window.flip()
+    sent_at = exp.exp_clock.getTime()
+    assert exp.trigger_log['time'] == [sent_at]
+    devices.Clock.now += 3
+    trials(exp, [1])
+
+    def show_trial(row):
+        io.register_trigger(exp, 240)
+        assert not path.exists()
+
+    exp.show_trial = show_trial
+    exp.show_all_trials(subject_postfix='_main')
+    saved = pd.read_csv(path)
+    assert saved.trigger.tolist() == [150, 240]
+    assert saved.time.iloc[0] == pytest.approx(sent_at)
+
+
+def test_explicit_save_appends_only_the_final_marker(exp):
+    trials(exp, [1])
+    exp.show_trial = lambda row: io.register_trigger(exp, 240)
+    exp.show_all_trials(subject_postfix='_main')
+    path = exp.data_dir / f'{exp.session_files.stem}_main_trig.log'
+    io.register_trigger(exp, 153)
+    assert pd.read_csv(path).trigger.tolist() == [240]
+    io.save_trigger_log(exp, postfix='_main')
+    assert pd.read_csv(path).trigger.tolist() == [240, 153]
 
 
 def test_response_clock_reset_precedes_trigger_timestamp(exp, devices):

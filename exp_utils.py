@@ -3,7 +3,6 @@ import os
 import random
 import warnings
 import os.path as op
-from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -131,17 +130,6 @@ class Experiment(object):
         '''Create stimuli used in the experiment. You need to override this
         method in your own experiment class (inheriting from Experiment).'''
         pass
-
-    @contextmanager
-    def log_triggers(self, postfix=''):
-        """Save markers outside trials when leaving a phase, even on quit.
-
-        Pass the yielded postfix to show_all_trials for the usual trial-end saves.
-        """
-        try:
-            yield postfix
-        finally:
-            save_trigger_log(self, postfix=postfix)
 
     def reset_beh(self):
         '''Reset trial counters and the behavioral data table.
