@@ -78,6 +78,7 @@ class RecoveryTests(unittest.TestCase):
         original = self.raw.con
         wrapper = io_utils.CedrusResponseBox(self.pad)
         wrapper.pressed[2] = object()
+        wrapper._pending.append(object())
         self.raw.reset_rt_timer.side_effect = [DeviceError(4), None, None]
         self.pad.reset_rt_timer()
         with self.assertRaisesRegex(ResponseBoxDisconnected, 'RT reset'):
@@ -104,6 +105,7 @@ class RecoveryTests(unittest.TestCase):
         second.send_xid_command.assert_any_call('c10')
         self.assertIs(self.raw.con, second)
         self.assertEqual(wrapper.pressed, {})
+        self.assertEqual(wrapper._pending, [])
         self.assertEqual(io_utils.getKeys(self.pad), [])
 
     def test_startup_fault_recovers_at_first_input(self):

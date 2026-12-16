@@ -40,7 +40,7 @@ def _archive_image(source, destination, pool):
     return digest
 
 
-def archive_session_images(base_dir, participant, image_paths):
+def archive_session_images(base_dir, participant, image_paths, *, stamp=None):
     """Archive one session's images in the order of their zero-based image IDs.
 
     Parameters
@@ -53,6 +53,9 @@ def archive_session_images(base_dir, participant, image_paths):
     image_paths : path-like or iterable of path-like
         A single image or paths in stimulus order, absolute or relative to
         base_dir. Filenames must be distinct within the flat session folder.
+    stamp : str or None
+        Pass the stamp reserved by SessionFiles to match existing outputs.
+        Standalone calls allocate their own unique timestamp.
 
     Returns
     -------
@@ -82,19 +85,24 @@ def archive_session_images(base_dir, participant, image_paths):
     archive = base_dir / 'img-previous'
     pool = archive / '_objects'
     pool.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now().strftime('%Y-%m-%d_%H-%M-%S-%f')
-    for attempt in count(1):
-        stamp = timestamp if attempt == 1 else f'{timestamp}-{attempt}'
-        stem = f'{participant}_{stamp}'
-        session = archive / stem
-        # A previous image folder may already have been moved off this machine.
-        if any((base_dir / 'data').glob(escape(stem) + '_*')):
-            continue
-        try:
-            session.mkdir()
-        except FileExistsError:
-            continue
-        break
+    if stamp is None:
+        timestamp = datetime.now().strftime('%Y-%m-%d_%H-%M-%S-%f')
+        for attempt in count(1):
+            stamp = timestamp if attempt == 1 else f'{timestamp}-{attempt}'
+            stem = f'{participant}_{stamp}'
+            session = archive / stem
+            if _has_outputs(base_dir / 'data', stem):
+                continue
+            try:
+                session.mkdir()
+            except FileExistsError:
+                continue
+            break
+    else:
+        if not re.fullmatch(r'[0-9_-]+', stamp):
+            raise ValueError('Invalid session timestamp.')
+        session = archive / f'{participant}_{stamp}'
+        session.mkdir()
 
     try:
         with (session / 'images.csv').open('x', encoding='utf-8', newline='') as manifest:
@@ -109,17 +117,30 @@ def archive_session_images(base_dir, participant, image_paths):
     return stamp, session, filenames
 
 
+def _has_outputs(directory, stem):
+    # A previous session may have been partly moved off the acquisition PC.
+    return ((directory / (stem + '.csv')).exists()
+            or (directory / (stem + '.xlsx')).exists()
+            or any(directory.glob(escape(stem) + '_*')))
+
+
 class SessionFiles:
-    def __init__(self, data_dir, subject_id, *, excel=False):
+    def __init__(self, data_dir, subject_id, *, excel=False, base_dir=None):
         self.directory = Path(data_dir).resolve()
         self.directory.mkdir(parents=True, exist_ok=True)
         self.subject_id = str(subject_id)
-        if Path(self.subject_id).name != self.subject_id:
+        if (not self.subject_id.strip()
+                or re.search(r'[<>:"/\\|?*\x00-\x1f]', self.subject_id)):
             raise ValueError("Subject ID must be a filename component")
-        stem = f"{self.subject_id}_{datetime.now():%Y%m%d_%H%M}"
+        self.base_dir = self.directory.parent if base_dir is None else Path(base_dir).resolve()
+        timestamp = datetime.now().strftime('%Y%m%d_%H%M')
         self.excel = excel
         for number in count(1):
-            self.stem = stem if number == 1 else f"{stem}_{number:02d}"
+            self.stamp = timestamp if number == 1 else f"{timestamp}_{number:02d}"
+            self.stem = f"{self.subject_id}_{self.stamp}"
+            if (_has_outputs(self.directory, self.stem)
+                    or (self.base_dir / 'img-previous' / self.stem).exists()):
+                continue
             self._paths = {}
             try:
                 self.path('.csv')
@@ -132,6 +153,11 @@ class SessionFiles:
                     continue
                 raise
             break
+
+    def archive_images(self, image_paths):
+        """Snapshot the selected stimuli under the same name as the data."""
+        return archive_session_images(self.base_dir, self.subject_id, image_paths,
+                                      stamp=self.stamp)
 
     def path(self, suffix):
         """Reserve an output on first use and reuse it for later trial saves."""

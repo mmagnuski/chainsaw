@@ -523,11 +523,11 @@ def save_trigger_log(exp, postfix=''):
     '''Write trigger log to a .csv file.
 
     Triggers are saved to default data directory (``exp.data_dir``).'''
+    if exp.last_log_save == len(exp.trigger_log['trigger']):
+        return
     columns = ['time', 'trial', 'trigger']
     part_save = {key: exp.trigger_log[key][exp.last_log_save:] for key in columns}
     df = pd.DataFrame(part_save, columns=columns)
-    if df.empty:
-        return
     fname = exp.session_files.path(postfix + '_trig.log')
     _append_csv(df, fname, index=False)
     exp.last_log_save = len(exp.trigger_log[columns[0]])

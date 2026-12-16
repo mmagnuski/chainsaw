@@ -10,10 +10,34 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from chainsaw.session_files import archive_session_images
+from chainsaw.session_files import SessionFiles, archive_session_images
 
 
 class SessionImageTests(unittest.TestCase):
+    def test_shared_session_name_and_partial_exports(self):
+        with TemporaryDirectory() as temp, patch('chainsaw.session_files.datetime') as clock:
+            clock.now.return_value = datetime(2026, 12, 16, 15, 30)
+            root = Path(temp)
+            data = root / 'data'
+            (root / 'photo.jpg').write_bytes(b'original')
+            first = SessionFiles(data, 'P01')
+            _, folder, _ = first.archive_images('photo.jpg')
+            self.assertEqual(folder.name, first.stem)
+            first.path('.csv').unlink()  # only the archive remains
+            second = SessionFiles(data, 'P01')
+            self.assertEqual(second.stem, first.stem + '_02')
+            log = second.path('_main_I_trig.log')
+            log.write_bytes(b'previous log')
+            second.path('.csv').unlink()  # only a phase log remains
+            third = SessionFiles(data, 'P01')
+            self.assertEqual(third.stem, first.stem + '_03')
+            (root / 'photo.jpg').write_bytes(b'changed')
+            _, new_folder, _ = third.archive_images('photo.jpg')
+            self.assertEqual(new_folder.name, third.stem)
+            self.assertEqual((new_folder / 'photo.jpg').read_bytes(), b'changed')
+            self.assertEqual((folder / 'photo.jpg').read_bytes(), b'original')
+            self.assertEqual(log.read_bytes(), b'previous log')
+
     def test_order_deduplication_and_portable_copy(self):
         with TemporaryDirectory() as export_dir:
             exported = Path(export_dir) / 'session'

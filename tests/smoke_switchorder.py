@@ -16,7 +16,7 @@ import psychopy
 from psychopy import event, visual
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from chainsaw import exp_utils
+from chainsaw.session_files import SessionFiles
 
 
 def main():
@@ -28,26 +28,18 @@ def main():
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
     path = args.experiment / 'exp.py'
+    sys.path.insert(0, str(args.experiment.resolve()))
     module = ModuleType('switchorder_smoke_exp')
     module.__file__ = str(path)
     exec(compile(path.read_text(encoding='utf-8'), str(path), 'exec'), module.__dict__)
 
-    original_load = exp_utils.load_settings
-    def smoke_settings(path):
-        settings = original_load(path)
-        settings['send_triggers'] = False
-        settings['error_when_no_response_box'] = False
-        return settings
-
-    exp_utils.load_settings = smoke_settings
-    try:
-        exp = module.ManipordExperiment(args.experiment)
-    finally:
-        exp_utils.load_settings = original_load
-    # Do not use a connected response device during this synthetic-response test.
-    exp.set_responses(xid_devices=[])
+    exp = module.ManipordExperiment(args.experiment, xid_devices=[], set_triggers=False)
+    exp.send_triggers = False
+    exp.set_triggers()
     exp.data_dir = args.output_dir
     exp.subject = {'id': 'smoke', 'gender': 'female'}
+    # Keep the simulated session's image archive with its synthetic data.
+    exp._session_files = SessionFiles(args.output_dir, 'smoke', base_dir=args.output_dir)
     exp.settings.update(language='eng', colorblind=False)
 
     original_get_keys = event.getKeys

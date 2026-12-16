@@ -5,9 +5,10 @@ CHAINSAW_SWITCHORDER_DIR). All participant output goes to pytest's temp director
 """
 import os
 import random
+import shutil
 import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -35,17 +36,17 @@ def load_source(name, path):
     return module
 
 
-@pytest.mark.parametrize('language,colorblind,use_box,test_mode', [
-    ('eng', True, False, False),
-    ('pl', False, True, False),
+@pytest.mark.parametrize('language,colorblind,use_box,test_mode,size', [
+    ('eng', True, False, False, 96),
+    ('pl', False, True, False, 72),
     # Short mode still loads all instruction pages for each variant.
-    ('eng', False, True, True),
-    ('eng', False, False, True),
-    ('eng', True, True, True),
-    ('pl', False, False, True),
+    ('eng', False, True, True, 96),
+    ('eng', False, False, True, 72),
+    ('eng', True, True, True, 72),
+    ('pl', False, False, True, 96),
 ])
 def test_complete_switchorder_run(switchorder_root, tmp_path, monkeypatch,
-                                  devices, dialog, language, colorblind, use_box, test_mode):
+                                  devices, dialog, language, colorblind, use_box, test_mode, size):
     random.seed(14)
     np.random.seed(14)
     experiments = []
@@ -98,14 +99,19 @@ def test_complete_switchorder_run(switchorder_root, tmp_path, monkeypatch,
                     self.emitted = True
 
     box, cpod = ResponseBox(), CPod()
+    box.con = SimpleNamespace(baudrate=115200, ftd2xx_con=SimpleNamespace(serial=b'RB'))
+    monkeypatch.setitem(sys.modules, 'ftd2xx', SimpleNamespace(DeviceError=OSError))
     xid = ModuleType('pyxid2')
     xid.get_xid_devices = lambda: [cpod, box] if use_box else [cpod]
     monkeypatch.setitem(sys.modules, 'pyxid2', xid)
     monkeypatch.setattr(visual, 'Window', lambda **kwargs: devices.Window(1 / 60), raising=False)
     monkeypatch.setattr(visual, 'ImageStim', ImageStim)
     monkeypatch.setattr(visual, 'Pie', Pie, raising=False)
-    dialog({'ID': 'integration', 'gender': 'female',
-            'language': language, 'colorblind': colorblind})
+    answers = {'ID': 'integration', 'gender': 'female',
+               'language': language, 'colorblind': colorblind}
+    if size != 96:
+        answers['main trials'] = str(size)
+    dialog(answers)
 
     def get_keys(keyList=None, timeStamped=False, **kwargs):
         if not keyList or keyList == ['escape']:
@@ -127,38 +133,65 @@ def test_complete_switchorder_run(switchorder_root, tmp_path, monkeypatch,
     for module in (io_utils, exp_utils, instructions):
         monkeypatch.setattr(module, 'waitKeys', wait_keys)
 
+    # Keep both the image archive and the data files out of the source tree.
+    for path in [switchorder_root / 'settings.yaml', *switchorder_root.glob('design*.xlsx')]:
+        shutil.copyfile(path, tmp_path / path.name)
+    shutil.copytree(switchorder_root / 'img', tmp_path / 'img')
+    shutil.copytree(switchorder_root / 'instr', tmp_path / 'instr',
+                    ignore=shutil.ignore_patterns('pptx', '*.pdf', '*.pptx'))
+    monkeypatch.syspath_prepend(str(switchorder_root))
     exp_module = load_source('switchorder_exp', switchorder_root / 'exp.py')
     class TestExperiment(exp_module.ManipordExperiment):
-        def __init__(self, base_dir):
-            super().__init__(base_dir)
-            self.data_dir = tmp_path
+        def __init__(self, base_dir, **kwargs):
+            super().__init__(base_dir, **kwargs)
             experiments.append(self)
         def show_all_trials(self, **kwargs):
             phases.append(kwargs['subject_postfix'])
             return super().show_all_trials(**kwargs)
 
     monkeypatch.setitem(sys.modules, 'exp', exp_module)
-    monkeypatch.setattr(sys, 'path', sys.path.copy())
     runner = load_source('switchorder_run', switchorder_root / 'run.py')
+    runner.exp_dir = tmp_path
     runner.ManipordExperiment = TestExperiment
     with pytest.raises(SystemExit):
         runner.run(test=test_mode)
 
     assert phases == (['_main_I', '_main_II'] if test_mode else
                       ['_train01', '_train02', '_main_I', '_main_II'])
-    expected = {'_main_I': range(1, 3 if test_mode else 27),
-                '_main_II': range(71 if test_mode else 27, 73)}
+    split = 32 if size == 96 else 26
+    expected = {'_main_I': range(1, 3 if test_mode else split + 1),
+                '_main_II': range(size - 1 if test_mode else split + 1, size + 1)}
     if not test_mode:
         expected.update({'_train01': range(1, 6), '_train02': range(1, 11)})
     exp = experiments[-1]
-    for postfix, identifiers in expected.items():
-        saved = pd.read_csv(tmp_path / f'{exp.session_files.stem}{postfix}.csv')
+    archive = tmp_path / 'img-previous' / exp.session_files.stem
+    manifest = pd.read_csv(archive / 'images.csv')
+    assert manifest.image_id.tolist() == list(range(4))
+    assert len(manifest.filename.unique()) == 4
+    for idx, name in enumerate(manifest.filename):
+        source = tmp_path / 'img' / name
+        assert Path(exp.stim[f'img{idx}'].image) == source
+        assert Path(exp.stim[f'qimg{idx}'].image) == source
+        assert (archive / name).read_bytes() == source.read_bytes()
+        assert not source.samefile(archive / name)
+    original_settings = (switchorder_root / 'settings.yaml').read_bytes()
+    assert (tmp_path / 'settings.yaml').read_bytes() == original_settings
+    logged = []
+    for postfix in phases:
+        identifiers = expected[postfix]
+        saved = pd.read_csv(exp.data_dir / f'{archive.name}{postfix}.csv')
         trial_col = 'trial_number' if postfix == '_train01' else 'trial'
         assert saved[trial_col].tolist() == list(identifiers)
         assert saved.RT.between(0.05, 0.07).all()
         assert saved.ifcorrect.notna().all()
         assert (saved.time_end > saved.time_start).all()
-        log = pd.read_csv(tmp_path / f'{exp.session_files.stem}{postfix}_trig.log')
+        log = pd.read_csv(exp.data_dir / f'{archive.name}{postfix}_trig.log')
+        if postfix == '_main_II':
+            assert log.trigger.iloc[0] == log.trigger.iloc[-1] == 153
+        else:
+            assert log.trigger.iloc[0] == 150
+            assert log.trigger.eq(150).sum() == (3 if test_mode else 1)
+        logged.extend(log.trigger)
         assert log.loc[log.trigger == 240, 'trial'].tolist() == list(identifiers)
         assert log.trigger.isin([244, 245]).sum() == len(identifiers)
         assert log.trigger.isin([241, 242]).sum() == len(identifiers)
@@ -167,7 +200,14 @@ def test_complete_switchorder_run(switchorder_root, tmp_path, monkeypatch,
     assert exp.stim['feedback_incorrect'].radius == pytest.approx(0.1)
     assert exp.settings['resp_keys'] == ['f', 'j']
     assert exp.settings['resp_keys_box'] == [2, 3]
-    assert cpod.sent.count(240) == sum(len(ids) for ids in expected.values())
+    assert logged.count(150) == 3
+    assert logged.count(152) == 2
+    if test_mode:
+        assert cpod.sent == []
+    else:
+        assert cpod.sent.count(255) == 1
+        assert cpod.sent[1:] == logged
+        assert cpod.sent.count(240) == sum(len(ids) for ids in expected.values())
     assert any('before_main' in str(path) for path in displayed_paths)
 
 

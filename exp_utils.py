@@ -3,6 +3,7 @@ import os
 import random
 import warnings
 import os.path as op
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -78,6 +79,7 @@ class Experiment(object):
         # document how current_idx and current_trial (and current_loc) are used!
         self.last_beh_save = 0
         self.last_log_save = 0
+        self.trigger_log = {'time': [], 'trigger': [], 'trial': []}
         self.current_idx = -1
         self.current_trial = 0
         self._completed_trial_indices = []
@@ -122,7 +124,7 @@ class Experiment(object):
         session = self._session_files
         if (session is None or session.subject_id != subject_id
                 or session.directory != Path(self.data_dir).resolve()):
-            self._session_files = SessionFiles(self.data_dir, subject_id)
+            self._session_files = SessionFiles(self.data_dir, subject_id, base_dir=self.base_dir)
         return self._session_files
 
     def create_stimuli(self, window):
@@ -130,15 +132,25 @@ class Experiment(object):
         method in your own experiment class (inheriting from Experiment).'''
         pass
 
+    @contextmanager
+    def log_triggers(self, postfix=''):
+        """Save markers outside trials when leaving a phase, even on quit.
+
+        Pass the yielded postfix to show_all_trials for the usual trial-end saves.
+        """
+        try:
+            yield postfix
+        finally:
+            save_trigger_log(self, postfix=postfix)
+
     def reset_beh(self):
-        '''Reset internal trial counters and clean trigger log.
+        '''Reset trial counters and the behavioral data table.
 
         Also copies trials dataframe as self.beh, which is used for behavioral
         data storage and saving. Should be used whenever self.trials is replaced
         with another dataframe.
         '''
         self.last_beh_save = 0
-        self.last_log_save = 0
         self.current_idx = -1
         self.current_trial = 0
         # self.current_loc?
@@ -152,7 +164,6 @@ class Experiment(object):
                     self.beh[name] = pd.Series(index=self.beh.index, dtype=dtype)
             self.beh['device_interrupted'] = False
             self.beh['response_box_error'] = ''
-        self.trigger_log = {'time': list(), 'trigger': list(), 'trial': list()}
 
     # TODO - if more than two times in list - draw one of the elements
     #        so one value -> fixed time; two values -> range; more than two
@@ -373,8 +384,6 @@ class Experiment(object):
         pulse_duration = (self.settings['trigger_pulse_duration']
                           if 'trigger_pulse_duration' in self.settings
                           else None)
-        if not hasattr(self, 'trigger_log'):
-            self.trigger_log = {'time': list(), 'trigger': list(), 'trial': list()}
         port_address = self.settings.get('port_address',
                                          self.settings.get('port_adress'))
         self.trigger_device, self.send_trigger = set_up_triggers(
@@ -844,7 +853,8 @@ class Experiment(object):
         elif isinstance(additional, bool) and not additional:
             additional = {'send_triggers': self.send_triggers}
         else:
-            additional = {**additional, 'send_triggers': self.send_triggers}
+            additional = dict(additional)
+            additional.setdefault('send_triggers', self.send_triggers)
 
         if additional:
             myDlg.addText('Experiment setup')
@@ -861,10 +871,10 @@ class Experiment(object):
             for idx, (destination, name) in enumerate(fields):
                 destination[name] = myDlg.data[idx]
             self.subject = subject
-            self._session_files = SessionFiles(self.data_dir, subject['id'])
+            self._session_files = SessionFiles(self.data_dir, subject['id'], base_dir=self.base_dir)
             previous_send_triggers = self.send_triggers
             self.send_triggers = self.settings['send_triggers']
-            if self.send_triggers != previous_send_triggers:
+            if self.send_triggers != previous_send_triggers and hasattr(self, 'send_trigger'):
                 self.set_triggers()
         else:
             core.quit()

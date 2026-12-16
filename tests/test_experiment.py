@@ -85,6 +85,51 @@ def test_trigger_and_reset_share_first_flip(exp, devices):
     assert exp.stim['fix'].draw_count == 4
 
 
+def test_trigger_timestamp_on_flip_and_write_at_trial_end(exp, devices):
+    with exp.log_triggers('_main') as postfix:
+        path = exp.data_dir / f'{exp.session_files.stem}_main_trig.log'
+        io.set_trigger(exp, 150)
+        assert not exp.trigger_log['trigger']
+        exp.window.flip()
+        sent_at = exp.exp_clock.getTime()
+        assert exp.trigger_log['time'] == [sent_at]
+        devices.Clock.now += 3
+        trials(exp, [1])
+
+        def show_trial(row):
+            io.register_trigger(exp, 240)
+            assert not path.exists()
+
+        exp.show_trial = show_trial
+        exp.show_all_trials(subject_postfix=postfix)
+        saved = pd.read_csv(path)
+        assert saved.trigger.tolist() == [150, 240]
+        assert saved.time.iloc[0] == pytest.approx(sent_at)
+        io.register_trigger(exp, 153)
+        assert pd.read_csv(path).trigger.tolist() == [150, 240]
+    assert pd.read_csv(path).trigger.tolist() == [150, 240, 153]
+
+
+def test_quit_during_instructions_saves_marker(exp):
+    with pytest.raises(SystemExit), exp.log_triggers('_main'):
+        io.register_trigger(exp, 150)
+        raise SystemExit
+    path = exp.data_dir / f'{exp.session_files.stem}_main_trig.log'
+    with exp.log_triggers('_main'):
+        io.register_trigger(exp, 152)
+        assert pd.read_csv(path).trigger.tolist() == [150]
+    assert pd.read_csv(path).trigger.tolist() == [150, 152]
+
+
+def test_response_clock_reset_precedes_trigger_timestamp(exp, devices):
+    def slow_reset():
+        devices.Clock.now += 1
+
+    before = exp.exp_clock.getTime()
+    io.register_trigger(exp, 240, clock=SimpleNamespace(reset_rt_timer=slow_reset))
+    assert exp.trigger_log['time'] == pytest.approx([before + 1])
+
+
 def test_zero_duration_does_not_queue_trigger_or_reset(exp):
     exp.show_element('fix', time=0, reset_clock=True)
     assert not exp.window.callbacks

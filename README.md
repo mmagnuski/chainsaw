@@ -25,19 +25,41 @@ After subject setup, `exp.session_files.stem` gives the basename.
 The two core elements of experiment built with `chainsaw` are the experiment object (subclassed from `chainsaw.exp_utils.Experiment`) and the `settings.yaml` file.  
 🚧 more description and examples will arrive later 🚧
 
+## Save trigger logs by phase
+
+Chainsaw sends the marker, resets the response timer if requested, then
+reads the timestamp for the software log and keeps the entry in memory.
+`show_all_trials()` appends new rows to the log at the end of each trial.
+`reset_beh()` leaves the trigger history and the last saved position alone.
+
+Pass the phase suffix directly to `show_all_trials()`. If you send a marker
+after the last trial, call `save_trigger_log()` with the same suffix to
+append it. For example, Switchorder's `show_thank_you()` sends a marker
+when the final screen appears.
+
+```python
+from chainsaw.io_utils import save_trigger_log
+
+exp.show_all_trials(subject_postfix='_main_II')
+show_thank_you(exp)
+save_trigger_log(exp, postfix='_main_II')
+```
+
 ## Archive the images used in a session
 
 Pass the stimulus paths in image-ID order. Relative paths start at the experiment directory. The session folder uses the original filenames, so choose distinct filenames for different images.
 
 ```python
-from chainsaw.session_files import archive_session_images
-
-stamp, session_dir, filenames = archive_session_images(
-    exp.base_dir, exp.subject['id'], ['pictures/face.png', 'pictures/house.png'])
-first_image = session_dir / filenames[0]
+images = [exp.base_dir / 'img' / name for name in ('face.png', 'house.png')]
+stamp, session_dir, filenames = exp.session_files.archive_images(images)
+first_image = images[0]
 ```
 
-Load the stimuli from `session_dir` and use `stamp` in the session's data filenames. Each `img-previous/<participant>_<stamp>/` contains the images and an `images.csv` mapping image IDs to filenames and SHA-256 checksums. Copy that folder on its own to export the session images. When the drive supports hard links, identical files share storage with `img-previous/_objects/`. Other drives use ordinary copies. Edit the source images when preparing new stimuli.
+Call this once after participant setup. Load the stimuli from the original
+paths in `images`. The backup is in `session_dir`.
+Chainsaw uses the same session name for data and images. Pass just the phase
+suffix, such as `subject_postfix='_main_I'`, to `show_all_trials()`.
+Each `img-previous/<participant>_<stamp>/` contains the images and an `images.csv` mapping image IDs to filenames and SHA-256 checksums. Copy that folder on its own to export the session images. When the drive supports hard links, identical files share storage with `img-previous/_objects/`. Other drives use ordinary copies. Edit the source images when preparing new stimuli.
 
 The [bug review](BUG_REVIEW.md) documents corrected failures and compatibility
 changes. Headless regression tests require NumPy, pandas, PyYAML, and pytest:
