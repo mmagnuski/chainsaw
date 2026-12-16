@@ -53,6 +53,22 @@ class Pad:
         self.response_queue.clear()
 
 
+class ButtonMappingTests(unittest.TestCase):
+    def test_rb540_layout_with_and_without_recovery(self):
+        con = Mock(baudrate=115200, ftd2xx_con=SimpleNamespace(serial=b'RB'))
+        con.send_xid_command.side_effect = [b'2', b'1', b'2']
+        pad = pyxid2.XidDevice(con)
+        con.send_xid_command.side_effect = None
+        original_map = pad.keymap
+        for settings in (None, {'resp_keys_box': [2, 3]}):
+            io_utils.set_up_response_box(xid_devices=[pad], recovery_settings=settings)
+            self.assertEqual([pad.keymap[i] for i in (3, 4, 5)], [2, 3, 4])
+            self.assertEqual(original_map[4], 2)
+            io_utils.set_up_response_box(xid_devices=[pad], recovery_settings=settings,
+                                         rb540_as_rb844=False)
+            self.assertEqual(pad.keymap, original_map)
+
+
 class RecoveryTests(unittest.TestCase):
     def setUp(self):
         self.raw = Pad()

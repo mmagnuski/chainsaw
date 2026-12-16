@@ -161,8 +161,8 @@ def set_trigger(exp, event, clock=None):
 # responses
 # ---------
 def set_up_response_box(match="Cedrus RB-", error=True, xid_devices=None,
-                        recovery_settings=None):
-    '''Set up Cedrus response box.'''
+                        recovery_settings=None, rb540_as_rb844=True):
+    '''Set up the selected Cedrus pad. Disable rb540_as_rb844 for a real RB-540.'''
     if xid_devices is None:
         try:
             import pyxid2
@@ -192,6 +192,16 @@ def set_up_response_box(match="Cedrus RB-", error=True, xid_devices=None,
         device_idx = has_cedrus_response_box.index(True)
         response_box = xid_devices[device_idx]
         assert response_box.is_response_device()
+        # A lab RB-844 sometimes reports RB-540. pyxid2 shares the RB-834
+        # and RB-844 map. Replace only this device's in-memory mapping.
+        if getattr(response_box, 'device_name', None) == 'Cedrus RB-540':
+            from pyxid2.keymaps import rb_530_keymap, rb_834_keymap
+            if rb540_as_rb844:
+                response_box.keymap = rb_834_keymap.copy()
+                print('Chainsaw: using the RB-844 layout for a pad reporting RB-540.')
+            else:
+                response_box.keymap = rb_530_keymap.copy()
+
         if recovery_settings is None:
             response_box.reset_base_timer()
             response_box.reset_rt_timer()

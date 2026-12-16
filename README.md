@@ -25,6 +25,16 @@ After subject setup, `exp.session_files.stem` gives the basename.
 The two core elements of experiment built with `chainsaw` are the experiment object (subclassed from `chainsaw.exp_utils.Experiment`) and the `settings.yaml` file.  
 🚧 more description and examples will arrive later 🚧
 
+## Cedrus button layout
+
+One of our eight-button RB-844 pads reports itself as an RB-540. By default,
+Chainsaw uses the RB-844 layout for a pad reporting RB-540. This keeps the
+large bottom-left and bottom-right buttons at codes `2` and `3`. The mapping
+is applied in memory during device setup and survives reconnection.
+
+For a genuine five-button RB-540, set `rb540_as_rb844: false` in the
+experiment's YAML file. Other models keep their normal pyxid2 mappings.
+
 ## Save trigger logs by phase
 
 Chainsaw sends the marker, resets the response timer if requested, then

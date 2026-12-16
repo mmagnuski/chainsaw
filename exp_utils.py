@@ -315,7 +315,8 @@ class Experiment(object):
         recovery = self.settings if self.settings.get('recover_response_box') else None
         self.response_device, self.devices = set_up_response_box(
             xid_devices=xid_devices, error=error_no_respbox,
-            recovery_settings=recovery)
+            recovery_settings=recovery,
+            rb540_as_rb844=self.settings.get('rb540_as_rb844', True))
 
         if self.response_device is None:
             # keyboard
